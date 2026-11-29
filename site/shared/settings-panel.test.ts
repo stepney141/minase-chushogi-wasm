@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSettingsPanel, settingsFieldsTemplate } from "./settings-panel";
+import type { GamePhase } from "@stepney141/minase-chushogi-ui/game-view";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 import { createDefaultGameSettings, declaredSettingsDefaults } from "./state";
-import type { GamePhase, GameSnapshot } from "./game";
+import type { GameSnapshot } from "./game";
 import type { GameSettings } from "./types";
 
 const FEDERATION = "L0,P0,R1,E0";

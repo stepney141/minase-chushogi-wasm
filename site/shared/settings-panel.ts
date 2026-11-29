@@ -2,6 +2,7 @@ import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
 import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { SEATS, type Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { formatStartPosition, isInitialStartPosition, type StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
+import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
 import { createRuleSettings, ruleSettingsTemplate } from "./rule-settings";
 import { DEFAULT_MOVETIME_MS, effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
 import type { EngineAssignment } from "./engines";
@@ -13,7 +14,6 @@ import type {
   SeatSpinValues,
   SpinField,
   SettingsField,
-  TimeControl,
 } from "./types";
 
 export interface SettingsPanelMode {

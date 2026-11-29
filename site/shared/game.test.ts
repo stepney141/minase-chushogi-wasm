@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GameController } from "./game";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
-import type { GameSettings, TimeControl } from "./types";
+import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
+import type { GameSettings } from "./types";
 
 const BOARD = "lfcsgekgscfl/a1b1txot1b1a/mvrhdqndhrvm/pppppppppppp/3i4i3/12/12/3I4I3/PPPPPPPPPPPP/MVRHDNQDHRVM/A1B1TOXT1B1A/LFCSGKEGSCFL";
 const AFTER_HUMAN = "lfcsgekgscfl/a1b1txot1b1a/mvrhdqndhrvm/pppppppppppp/3i4i3/12/12/3I2P1I3/PPPPPP1PPPPP/MVRHDNQDHRVM/A1B1TOXT1B1A/LFCSGKEGSCFL";

@@ -1,17 +1,16 @@
+import type { ClockSnapshot, GameOutcome, GamePhase } from "@stepney141/minase-chushogi-ui/game-view";
 import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { parseRuleSet, serializeRuleSet } from "@stepney141/minase-chushogi-ui/rules";
+import { createSearchDisplay, updateSearchDisplay, type SearchDisplay, type SearchInfo } from "@stepney141/minase-chushogi-ui/search-display";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { validateStartPosition } from "@stepney141/minase-chushogi-ui/start-position";
+import { formatGoCommand, formatPositionCommand } from "@stepney141/minase-chushogi-ui/usi-commands";
 import {
-  createSearchDisplay,
   effectiveSeatLimits,
   LIMITED_SPIN_OPTIONS,
-  formatGoCommand,
-  formatPositionCommand,
-  updateSearchDisplay,
   validateGameSettings,
 } from "./state";
-import type { GameSettings, SearchDisplay, SearchInfo } from "./types";
+import type { GameSettings } from "./types";
 
 const WIN_REASONS = new Set([
   "royal-capture",
@@ -41,29 +40,6 @@ export interface EngineMetadata {
   readonly name?: string;
   readonly options: readonly EngineOption[];
   readonly handshakeComplete: boolean;
-}
-
-export type GamePhase =
-  | "idle"
-  | "handshake"
-  | "ready"
-  | "starting"
-  | "playing"
-  | "finished"
-  | "stopped";
-
-export type GameOutcome =
-  | { readonly kind: "win"; readonly winner: Seat; readonly reason: string }
-  | { readonly kind: "draw"; readonly reason: string }
-  | { readonly kind: "cancelled"; readonly reason: string };
-
-export interface ClockSnapshot {
-  readonly byoyomiMs: number;
-  readonly mainMs: Readonly<Record<Seat, number>>;
-  readonly running?: {
-    readonly seat: Seat;
-    readonly startedAt: number;
-  };
 }
 
 export interface GameSnapshot {

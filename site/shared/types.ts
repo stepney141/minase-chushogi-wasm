@@ -1,17 +1,6 @@
-import type { BoardOrientation, Seat } from "@stepney141/minase-chushogi-ui/seat";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import type { StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
-import type { GameSummary } from "./game-summary";
-
-export type TimeControl =
-  | {
-      readonly kind: "movetime";
-      readonly movetimeMs: Readonly<Record<Seat, number>>;
-    }
-  | {
-      readonly kind: "clock";
-      readonly mainTimeMs: number;
-      readonly byoyomiMs: number;
-    };
+import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
 
 export type SpinField = "usiHash" | "multiPv";
 export type SeatSpinValues = Readonly<Partial<Record<SpinField, number>>>;
@@ -47,58 +36,4 @@ export type SettingsField =
 export interface SettingsValidationError {
   readonly field: SettingsField;
   readonly message: string;
-}
-
-interface SearchMetrics {
-  readonly depth?: number;
-  readonly score?: string;
-  readonly nodes?: number;
-  readonly nps?: number;
-}
-
-export interface SearchInfo extends SearchMetrics {
-  readonly multipv?: number;
-  readonly pv?: string;
-}
-
-export interface SearchDisplay extends SearchMetrics {
-  readonly variations: readonly {
-    readonly rank: number;
-    readonly score?: string;
-    readonly pv: string;
-  }[];
-}
-
-export type SearchInfoBySeat = Readonly<Record<Seat, SearchDisplay>>;
-
-export type LogDirection = "sent" | "received" | "system";
-
-export interface ConnectionLogEntry {
-  readonly direction: LogDirection;
-  readonly line: string;
-}
-
-export type ConnectionLogs = Readonly<
-  Record<Seat, readonly ConnectionLogEntry[]>
->;
-
-export interface KifuEntry {
-  readonly move: string;
-  readonly boardSfen: string;
-}
-
-export interface KifuState {
-  readonly initialBoardSfen: string;
-  readonly loadedPlyCount: number;
-  readonly entries: readonly KifuEntry[];
-  /** `null` means that the live position follows the latest entry. */
-  readonly viewedPly: number | null;
-}
-
-export interface GameCopyData {
-  readonly ruleSet: string;
-  readonly startPosition: StartPosition;
-  readonly engineNames: Readonly<Record<Seat, string>>;
-  readonly summary: GameSummary;
-  readonly moves: readonly string[];
 }

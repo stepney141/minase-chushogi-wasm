@@ -21,7 +21,7 @@ export default defineConfig({
   root: fileURLToPath(site),
   base: "/minase-chushogi-wasm/",
   resolve: {
-    dedupe: ["shogiground"],
+    dedupe: ["shogiground", "chart.js"],
   },
   define: {
     __APP_REVISION__: JSON.stringify(appRevision),

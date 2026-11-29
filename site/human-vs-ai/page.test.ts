@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { INITIAL_BOARD_SFEN, createBoardView } from "@stepney141/minase-chushogi-ui/board";
+import type { EvalGraph } from "@stepney141/minase-chushogi-ui/eval-graph";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import type { Evaluation } from "../../crates/engine/web/protocol";
 import { fetchEngines } from "../shared/engines";
-import type { EvalGraph } from "../shared/eval-graph";
 import type { GameController } from "../shared/game";
 import { fetchPositionPreview } from "../shared/position-preview";
 import type { WorkerSessionHandlers } from "../shared/worker-session";
@@ -33,8 +33,8 @@ vi.mock("@stepney141/minase-chushogi-ui/board", async (importOriginal) => {
   };
 });
 
-vi.mock("../shared/eval-graph", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../shared/eval-graph")>();
+vi.mock("@stepney141/minase-chushogi-ui/eval-graph", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@stepney141/minase-chushogi-ui/eval-graph")>();
   return {
     ...original,
     createEvalGraph: () => ({ render: renderGraph, bindEvalGraphControls: vi.fn() }),

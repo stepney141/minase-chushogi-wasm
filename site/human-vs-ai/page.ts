@@ -1,56 +1,48 @@
+import { createBoardInput, type BoardInput } from "@stepney141/minase-chushogi-ui/board-input";
+import { boardPanelTemplate, createBoardPanel } from "@stepney141/minase-chushogi-ui/board-panel";
+import { createConnectionLog, logPanelTemplate, type ConnectionLogView } from "@stepney141/minase-chushogi-ui/connection-log";
+import { createConnectionLogs } from "@stepney141/minase-chushogi-ui/connection-logs";
 import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { createEvalGraph, evalCardTemplate } from "@stepney141/minase-chushogi-ui/eval-graph";
+import { formatGameCopyText } from "@stepney141/minase-chushogi-ui/game-copy";
+import { describeGame } from "@stepney141/minase-chushogi-ui/game-summary";
 import { tr } from "@stepney141/minase-chushogi-ui/i18n";
+import {
+  appendKifuEntry,
+  createKifuFromStartPosition,
+  getDisplayedBoardSfen,
+  getDisplayedLastMove,
+  isViewingLivePosition,
+  viewRecordedSearches,
+  type KifuState,
+} from "@stepney141/minase-chushogi-ui/kifu";
+import { createKifuPanel, kifuTemplate } from "@stepney141/minase-chushogi-ui/kifu-panel";
+import type { PositionDraft } from "@stepney141/minase-chushogi-ui/position-editor";
+import { createSearchInfoBySeat, updateSearchInfo, type SearchInfoBySeat } from "@stepney141/minase-chushogi-ui/search-display";
+import { createSearchInfo, searchInfoTemplate, type SearchInfoView } from "@stepney141/minase-chushogi-ui/search-info";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
-import { boardPanelTemplate, createBoardPanel } from "../shared/board-panel";
-import {
-  createConnectionLog,
-  logPanelTemplate,
-} from "../shared/connection-log";
+import { createStatusCard, statusCardTemplate } from "@stepney141/minase-chushogi-ui/status-card";
 import { fetchDestinations } from "../shared/destinations";
-import { createEvalGraph, evalCardTemplate } from "../shared/eval-graph";
-import { describeGame } from "../shared/game-summary";
 import { createHeader, headerTemplate } from "../shared/header";
-import { createKifuPanel, kifuTemplate } from "../shared/kifu-panel";
-import type { PositionDraft } from "../shared/position-editor";
 import { fetchPositionPreview } from "../shared/position-preview";
-import { createSearchInfo, searchInfoTemplate } from "../shared/search-info";
 import { createWorkerSession } from "../shared/worker-session";
 import {
   createSettingsPanel,
   settingsFieldsTemplate,
 } from "../shared/settings-panel";
-import { createStatusCard, statusCardTemplate } from "../shared/status-card";
 import {
-  appendKifuEntry,
   applyEngineInputs,
-  createConnectionLogs,
   createDefaultGameSettings,
-  createKifuFromStartPosition,
-  createSearchInfoBySeat,
   declaredSettingsDefaults,
-  formatGameCopyText,
-  getDisplayedBoardSfen,
-  getDisplayedLastMove,
-  isViewingLivePosition,
   rememberEngineInputs,
-  updateSearchInfo,
-  viewRecordedSearches,
 } from "../shared/state";
-import { createBoardInput } from "./board-input";
-import type { BoardInput } from "./board-input";
-import type { ConnectionLogView } from "../shared/connection-log";
 import type { EngineAssignment, EngineEntry } from "../shared/engines";
 import type { GameSnapshot } from "../shared/game";
-import type { SearchInfoView } from "../shared/search-info";
 import type { WorkerSession } from "../shared/worker-session";
 import type { SettingsPanel } from "../shared/settings-panel";
 import type { EngineInputs } from "../shared/state";
-import type {
-  GameSettings,
-  KifuState,
-  SearchInfoBySeat,
-} from "../shared/types";
+import type { GameSettings } from "../shared/types";
 
 export function mountHumanVsAiPage(
   root: HTMLDivElement,

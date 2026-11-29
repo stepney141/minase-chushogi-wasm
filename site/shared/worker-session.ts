@@ -2,10 +2,10 @@ import config from "../../engine-config.json";
 import type { EngineRequest, EngineResponse, Evaluation } from "../../crates/engine/web/protocol";
 import { GameController } from "./game";
 import type { GameSnapshot } from "./game";
+import { appendConnectionLog, createConnectionLogs, type ConnectionLogEntry, type ConnectionLogs } from "@stepney141/minase-chushogi-ui/connection-logs";
 import { tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { SearchInfo } from "@stepney141/minase-chushogi-ui/search-display";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
-import { appendConnectionLog, createConnectionLogs } from "./state";
-import type { ConnectionLogEntry, ConnectionLogs, SearchInfo } from "./types";
 
 export interface WorkerSessionHandlers {
   changed(snapshot: GameSnapshot): void;

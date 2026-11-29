@@ -1,10 +1,6 @@
+import type { PositionPreview } from "@stepney141/minase-chushogi-ui/position-preview";
 import { position_preview } from "../wasm/rules.js";
 import { initializeRules } from "./rules-wasm";
-
-export interface PositionPreview {
-  readonly sfen: string;
-  readonly boards: readonly string[];
-}
 
 export async function fetchPositionPreview(
   base: string,
