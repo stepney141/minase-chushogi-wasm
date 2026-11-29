@@ -67,18 +67,19 @@ export function installEngineHost(prepare: (request: EngineInitRequest) => Promi
         throw new Error("This browser does not support WebAssembly JSPI");
       }
       const { evaluation, settings } = await prepare(request);
-      if (evaluation.kind !== "nnue") throw new Error(`Evaluation ${evaluation.kind} is not supported`);
 
       const bindings = request.test?.tuning ? tuningBindings : standardBindings;
       await bindings.default();
-      const session = bindings.initialize(
-        evaluation.bytes,
-        evaluation.expectedSha256,
-        settings.hashDefaultMib,
-        settings.hashMaxMib,
-        settings.pollIntervalMs,
-        settings.byoyomiMarginMs,
-      );
+      const args = [settings.hashDefaultMib, settings.hashMaxMib, settings.pollIntervalMs, settings.byoyomiMarginMs] as const;
+      let session: standardBindings.Engine;
+      switch (evaluation.kind) {
+        case "nnue":
+          session = bindings.initialize_nnue(evaluation.bytes, evaluation.expectedSha256, ...args);
+          break;
+        case "pst":
+          session = bindings.initialize_pst_fm(...args);
+          break;
+      }
       polls = request.test ? [] : undefined;
       engine = { drive: () => bindings.drive(session), linearMemoryBytes: bindings.linear_memory_bytes };
       state = "ready";

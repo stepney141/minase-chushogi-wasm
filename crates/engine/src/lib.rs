@@ -93,7 +93,7 @@ fn unsigned_integer(value: f64, field: &'static str) -> Result<u32, InputError> 
 pub struct Engine(LocalUsiSession);
 
 #[wasm_bindgen]
-pub fn initialize(
+pub fn initialize_nnue(
     bytes: &[u8],
     expected_sha256: &str,
     hash_default_mib: f64,
@@ -101,11 +101,43 @@ pub fn initialize(
     poll_interval_ms: f64,
     byoyomi_margin_ms: f64,
 ) -> Result<Engine, JsError> {
-    let config = LocalSessionConfig {
-        evaluation: LocalEvaluation::Nnue {
+    initialize(
+        LocalEvaluation::Nnue {
             bytes,
             expected_sha256: parse_sha256(expected_sha256)?,
         },
+        hash_default_mib,
+        hash_max_mib,
+        poll_interval_ms,
+        byoyomi_margin_ms,
+    )
+}
+
+#[wasm_bindgen]
+pub fn initialize_pst_fm(
+    hash_default_mib: f64,
+    hash_max_mib: f64,
+    poll_interval_ms: f64,
+    byoyomi_margin_ms: f64,
+) -> Result<Engine, JsError> {
+    initialize(
+        LocalEvaluation::EmbeddedPstFm,
+        hash_default_mib,
+        hash_max_mib,
+        poll_interval_ms,
+        byoyomi_margin_ms,
+    )
+}
+
+fn initialize(
+    evaluation: LocalEvaluation<'_>,
+    hash_default_mib: f64,
+    hash_max_mib: f64,
+    poll_interval_ms: f64,
+    byoyomi_margin_ms: f64,
+) -> Result<Engine, JsError> {
+    let config = LocalSessionConfig {
+        evaluation,
         hash_default_mib: unsigned_integer(hash_default_mib, "default USI_Hash")? as usize,
         hash_max_mib: unsigned_integer(hash_max_mib, "maximum USI_Hash")? as usize,
         poll_interval: Duration::from_millis(u64::from(unsigned_integer(

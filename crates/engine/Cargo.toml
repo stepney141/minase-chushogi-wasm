@@ -12,5 +12,5 @@ crate-type = ["cdylib"]
 tuning = ["minase/tuning"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-minase.workspace = true
+minase = { workspace = true, features = ["embedded-pst-search"] }
 wasm-bindgen.workspace = true

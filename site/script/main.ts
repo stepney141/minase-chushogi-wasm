@@ -1,4 +1,5 @@
 import defaults from "../../engine-config.json";
+import net from "../../net.json";
 import type { Evaluation } from "../../crates/engine/web/protocol.js";
 import { describeError, environment, requireJspi, showResult, showStatus } from "../diagnostic-page.js";
 import { delay, expectLine, isBestmove, isUsiError, TestEngine, type TimedLine } from "../test-engine.js";
@@ -104,16 +105,22 @@ async function beginUsi(engine: TestEngine) {
   engine.send("setoption name RuleSet value lishogi");
 }
 
-async function ready(engine: TestEngine) {
+async function ready(engine: TestEngine, evaluation: Evaluation) {
   const from = engine.received.length;
   engine.send("isready");
   await expectLine(engine, from, (line) => line === "readyok");
+  const prefix = "info string network_sha256 ";
+  const reported = engine.received.slice(from).map(({ line }) => line).filter((line) => line.startsWith(prefix));
+  const expected = evaluation === "nnue" ? [`${prefix}${net.sha256}`] : [];
+  if (!checkOrder(reported, expected)) {
+    throw new Error(`Unexpected network digest from ${evaluation}: ${JSON.stringify(reported)}`);
+  }
 }
 
 async function prepare(engine: TestEngine, evaluation: Evaluation, config: typeof defaults) {
   await engine.initialize(evaluation, config);
   await beginUsi(engine);
-  await ready(engine);
+  await ready(engine, evaluation);
 }
 
 function startGame(engine: TestEngine) {
@@ -270,35 +277,43 @@ function distribution(values: number[]) {
   return { min: sorted[0], p50: percentile(0.5), p90: percentile(0.9), p95: percentile(0.95), max: sorted.at(-1)! };
 }
 
-type MemoryPoint = { stage: string; bytes: number; timeMs: number; iteration?: number };
+type MemoryPoint = {
+  evaluation: Evaluation;
+  stage: "initialized" | "recreated-worker" | "default-hash-ready" | "max-hash-ready";
+  bytes: number;
+  timeMs: number;
+  iteration?: number;
+};
 
-async function measureMemory(evaluation: Evaluation, config: typeof defaults, points: MemoryPoint[]) {
-  showStatus("wasm の線形メモリを測定中…");
-  const engine = new TestEngine();
-  try {
-    const initialized = await engine.initialize(evaluation, config);
-    points.push({ stage: "initialized", bytes: initialized.message.linearMemoryBytes, timeMs: initialized.timeMs });
-    await beginUsi(engine);
-    await ready(engine);
-    const firstReady = await engine.memory();
-    points.push({ stage: "default-hash-ready", bytes: firstReady.message.bytes, timeMs: firstReady.timeMs });
-    for (let iteration = 1; iteration <= HASH_REPEATS; iteration++) {
-      engine.send(`setoption name USI_Hash value ${config.hashMaxMib}`);
-      await ready(engine);
-      const afterReady = await engine.memory();
-      points.push({ stage: "max-hash-ready", bytes: afterReady.message.bytes, timeMs: afterReady.timeMs, iteration });
+async function measureMemory(config: typeof defaults, points: MemoryPoint[]) {
+  const sequence = ["nnue", "pst", "nnue"] as const;
+  for (const [index, evaluation] of sequence.entries()) {
+    showStatus(`wasm の線形メモリを測定中：${evaluation} (${index + 1}/${sequence.length})`);
+    const engine = new TestEngine();
+    try {
+      const initialized = await engine.initialize(evaluation, config);
+      points.push({
+        evaluation,
+        stage: index === 0 ? "initialized" : "recreated-worker",
+        bytes: initialized.message.linearMemoryBytes,
+        timeMs: initialized.timeMs,
+      });
+      if (index < sequence.length - 1) {
+        await beginUsi(engine);
+        await ready(engine, evaluation);
+        const firstReady = await engine.memory();
+        points.push({ evaluation, stage: "default-hash-ready", bytes: firstReady.message.bytes, timeMs: firstReady.timeMs });
+        for (let iteration = 1; iteration <= HASH_REPEATS; iteration++) {
+          engine.send(`setoption name USI_Hash value ${config.hashMaxMib}`);
+          await ready(engine, evaluation);
+          const afterReady = await engine.memory();
+          points.push({ evaluation, stage: "max-hash-ready", bytes: afterReady.message.bytes, timeMs: afterReady.timeMs, iteration });
+        }
+      }
+      await engine.quit();
+    } finally {
+      engine.close();
     }
-    await engine.quit();
-  } finally {
-    engine.close();
-  }
-  const replacement = new TestEngine();
-  try {
-    const recreated = await replacement.initialize(evaluation, config);
-    points.push({ stage: "recreated-worker", bytes: recreated.message.linearMemoryBytes, timeMs: recreated.timeMs });
-    await replacement.quit();
-  } finally {
-    replacement.close();
   }
 }
 
@@ -319,7 +334,7 @@ async function run() {
     const evaluation = report.evaluation = evaluationFromUrl(params);
     const config = report.config = configFromUrl(params);
     requireJspi();
-    await measureMemory(evaluation, config, report.linearMemory);
+    await measureMemory(config, report.linearMemory);
     for (const scenario of scenarios) {
       showStatus(`USI 台本 ${report.cases.length + 1}/${scenarios.length}：${scenario.name}`);
       report.cases.push(await runCase(scenario, evaluation, config));

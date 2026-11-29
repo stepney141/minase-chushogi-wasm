@@ -21,14 +21,17 @@ npm run preview
 ```
 
 `npm run fetch:net` は `net.json` に記載したリビジョンの NNUE 評価ネットを取得し、ファイル長と SHA-256 が一致した場合だけ `site/public/nets/` に保存します。
-ビルドしたサイトは `site/dist/` に出力され、ブラウザは評価ネットを同じサイトから読み込みます。
+ビルドしたサイトは `site/dist/` に出力され、NNUE を選んだ Worker は評価ネットを同じサイトから読み込みます。
+PST＋FM を選んだ Worker は wasm に埋め込まれた重みを使い、評価ネットを取得しません。
 
 ## ブラウザでの確認
 
 [`/script/`](http://localhost:4173/minase-chushogi-wasm/script/) は、時刻つきの USI の台本で、探索中の指示に対する応答の順序を確かめます。
 `stop` に対する応答の遅延、`ponderhit` の後の締切の超過、および wasm の線形メモリの大きさも測ります。
-URL の引数 `evaluation=nnue` で評価関数を指定し、`pollIntervalMs` と `byoyomiMarginMs`（0〜999）で測定時の設定を上書きできます。
-`evaluation=pst` はこの版では未対応です。
+URL の引数 `evaluation=nnue` または `evaluation=pst` で台本と応答時間の測定に使う評価関数を指定します。
+既定は `nnue` です。
+`pollIntervalMs` と `byoyomiMarginMs`（0〜999）で測定時の設定を上書きできます。
+線形メモリの測定では、NNUE と PST＋FM の両方で置換表を再設定し、NNUE、PST＋FM、NNUE の順に Worker を作り直します。
 
 [`/deep/`](http://localhost:4173/minase-chushogi-wasm/deep/) は、探索の調整用の wasm で深さ 19 まで探索し、照会した手数、各深さのノード数、および最善手を記録します。
 既定の台本は 473 手目まで進める `site/public/deep/deep-recursion-k473.usi` です。
@@ -42,8 +45,8 @@ URL の引数 `evaluation=nnue` で評価関数を指定し、`pollIntervalMs` �
 結果の JSON は標準出力に出ます。
 
 ```sh
-npm run --silent check:browsers -- --page script --browser chrome
-npm run --silent check:browsers -- --page script --browser firefox
+npm run --silent check:browsers -- --page script --browser chrome --query evaluation=nnue
+npm run --silent check:browsers -- --page script --browser firefox --query evaluation=pst
 npm run --silent check:browsers -- --page deep --browser chrome
 ```
 

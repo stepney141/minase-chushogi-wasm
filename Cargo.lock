@@ -88,7 +88,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "minase"
 version = "3.1.1"
-source = "git+https://github.com/stepney141/minase?rev=0383a9cf4c6a72ec18b08b9353ca9655291a465e#0383a9cf4c6a72ec18b08b9353ca9655291a465e"
+source = "git+https://github.com/stepney141/minase?rev=2215f4c5f915f16be5c4140ab94524613d2776cb#2215f4c5f915f16be5c4140ab94524613d2776cb"
 dependencies = [
  "half",
  "minase-core",
@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "minase-core"
 version = "0.3.1"
-source = "git+https://github.com/stepney141/minase?rev=0383a9cf4c6a72ec18b08b9353ca9655291a465e#0383a9cf4c6a72ec18b08b9353ca9655291a465e"
+source = "git+https://github.com/stepney141/minase?rev=2215f4c5f915f16be5c4140ab94524613d2776cb#2215f4c5f915f16be5c4140ab94524613d2776cb"
 
 [[package]]
 name = "minase-wasm-engine"
