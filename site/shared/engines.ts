@@ -1,6 +1,6 @@
 import type { Evaluation } from "../../crates/engine/web/protocol";
-import { tr } from "./i18n";
-import type { Seat } from "./types";
+import { tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 
 export interface EngineEntry {
   readonly name: string;

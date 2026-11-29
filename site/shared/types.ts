@@ -1,11 +1,6 @@
+import type { BoardOrientation, Seat } from "@stepney141/minase-chushogi-ui/seat";
+import type { StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import type { GameSummary } from "./game-summary";
-import type { StartPosition } from "./start-position";
-
-export const SEATS = ["black", "white"] as const;
-
-export type Seat = (typeof SEATS)[number];
-
-export type BoardOrientation = Seat;
 
 export type TimeControl =
   | {

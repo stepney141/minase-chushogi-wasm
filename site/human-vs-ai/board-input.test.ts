@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createBoardInput } from "./board-input";
-import type { BoardView } from "../shared/board";
+import type { BoardView } from "@stepney141/minase-chushogi-ui/board";
 
 function createBoardViewStub(): BoardView {
   return {

@@ -1,11 +1,11 @@
-import { createBoardView } from "./board";
-import { queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { createBoardView, type BoardInputHandlers, type BoardView, type DestinationQuery } from "@stepney141/minase-chushogi-ui/board";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { BoardOrientation } from "@stepney141/minase-chushogi-ui/seat";
 import { createPositionEditor } from "./position-editor";
 import type { PositionEditor, PositionEditorOptions } from "./position-editor";
 import { flipBoardOrientation, getDisplayedPly, isViewingLivePosition } from "./state";
-import type { BoardInputHandlers, BoardView } from "./board";
-import type { BoardOrientation, KifuState } from "./types";
+import type { KifuState } from "./types";
 
 export interface BoardPanel {
   readonly boardView: BoardView;
@@ -42,6 +42,7 @@ export function createBoardPanel(
   root: ParentNode,
   initialSfen: string,
   orientation: BoardOrientation,
+  queryDestinations: DestinationQuery,
   input?: BoardInputHandlers,
 ): BoardPanel {
   const flipButton = queryElement<HTMLButtonElement>("#flip-board", root);
@@ -55,6 +56,7 @@ export function createBoardPanel(
     queryElement<HTMLElement>("#board", root),
     initialSfen,
     orientation,
+    queryDestinations,
     input,
   );
 

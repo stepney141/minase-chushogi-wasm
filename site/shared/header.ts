@@ -1,6 +1,6 @@
-import { queryElement } from "./dom";
-import { LANGUAGES, language, languageUrl, tr } from "./i18n";
-import type { Language } from "./i18n";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { LANGUAGES, language, tr, type Language } from "@stepney141/minase-chushogi-ui/i18n";
+import { languageUrl } from "./i18n";
 
 export interface HeaderView {
   render(connectionState: string, error: boolean): void;

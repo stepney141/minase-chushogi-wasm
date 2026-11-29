@@ -14,6 +14,8 @@ URL の引数 `lang=ja` または `lang=en` で言語を指定でき、指定が
 
 人間対 AI の画面と規則照会は [minase-gui の `dc03a6c`](https://github.com/stepney141/minase-gui/tree/dc03a6c52bcc2013718c8cfa150ba2613426946f) から移植しました。
 以後の minase-gui の変更は自動では同期しません。
+盤などの共通の画面部品は、[minase-chushogi-ui](https://github.com/stepney141/minase-chushogi-ui) のコミットを SHA で指定して取り込んでいます。
+版の更新手順は [minase-chushogi-ui の README](https://github.com/stepney141/minase-chushogi-ui#手元での同時編集と-sha-の更新) にあります。
 
 ## 手元でのビルド
 

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { INITIAL_BOARD_SFEN, createBoardView } from "../shared/board";
+import { INITIAL_BOARD_SFEN, createBoardView } from "@stepney141/minase-chushogi-ui/board";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import type { Evaluation } from "../../crates/engine/web/protocol";
 import { fetchEngines } from "../shared/engines";
 import type { EvalGraph } from "../shared/eval-graph";
 import type { GameController } from "../shared/game";
 import { fetchPositionPreview } from "../shared/position-preview";
-import type { Seat } from "../shared/types";
 import type { WorkerSessionHandlers } from "../shared/worker-session";
 import { mountHumanVsAiPage } from "./page";
 
@@ -25,8 +25,8 @@ const boardView = vi.hoisted(() => ({
 }));
 const renderGraph = vi.hoisted(() => vi.fn<EvalGraph["render"]>());
 
-vi.mock("../shared/board", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../shared/board")>();
+vi.mock("@stepney141/minase-chushogi-ui/board", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@stepney141/minase-chushogi-ui/board")>();
   return {
     ...original,
     createBoardView: vi.fn<typeof createBoardView>(() => boardView),
@@ -746,7 +746,7 @@ it("applies a new loaded kifu without leaking the previous game or duplicating i
   controller.receive("white", state("b", "ongoing", LOADED_FINAL));
   controller.receive("white", state("b", "ongoing", LOADED_FINAL));
   controller.receive("white", "moves 2l3l");
-  const boardHandlers = vi.mocked(createBoardView).mock.lastCall?.[3];
+  const boardHandlers = vi.mocked(createBoardView).mock.lastCall?.[4];
   if (boardHandlers === undefined) throw new Error("Missing human board handlers");
   boardHandlers.onMove("2l", "3l", false);
   await Promise.resolve();

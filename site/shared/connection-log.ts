@@ -1,6 +1,7 @@
-import { queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
-import type { ConnectionLogEntry, ConnectionLogs, Seat } from "./types";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
+import type { ConnectionLogEntry, ConnectionLogs } from "./types";
 
 export interface ConnectionLogView {
   render(logs: ConnectionLogs): void;

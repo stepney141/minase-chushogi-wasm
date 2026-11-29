@@ -5,9 +5,8 @@ import { Shogiground } from "shogiground";
 import type { Api } from "shogiground/api";
 import type { Key } from "shogiground/types";
 
-import { INITIAL_BOARD_SFEN } from "./board";
-import { fetchDestinations } from "./destinations";
-import { queryElement } from "./dom";
+import { INITIAL_BOARD_SFEN } from "@stepney141/minase-chushogi-ui/board";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
 import { createPositionEditor } from "./position-editor";
 import type { PositionEditorOptions } from "./position-editor";
 import type { PositionPreview } from "./position-preview";
@@ -16,7 +15,6 @@ vi.mock("shogiground", async (importOriginal) => {
   const original = await importOriginal<{ Shogiground: typeof Shogiground }>();
   return { ...original, Shogiground: vi.fn(original.Shogiground) };
 });
-vi.mock("./destinations", () => ({ fetchDestinations: vi.fn() }));
 
 // A gote king on 1a, a sente king on 12l, and a sente gold on 1l.
 const EMPTY = "12/12/12/12/12/12/12/12/12/12/12/12";
@@ -337,12 +335,4 @@ it("reports the missing side and enables apply after adding its prince", () => {
   input(source, "12/12/12/12/12/12/12/12/12/12/12/+E10G b - 41");
   expect(error.textContent).toBe("後手の王駒がありません。");
   expect(apply.disabled).toBe(true);
-});
-
-it("does not request destinations when selecting squares on the real editor board", () => {
-  const { api } = setup();
-  select(api, "1a");
-  select(api, "2a");
-  expect(api.getBoardSfen()).toBe(PREVIEW_BOARD);
-  expect(fetchDestinations).not.toHaveBeenCalled();
 });

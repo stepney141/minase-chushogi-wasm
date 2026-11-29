@@ -1,8 +1,9 @@
-import { seatName, tr } from "./i18n";
-import { SEATS } from "./types";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import { parseRuleSet } from "@stepney141/minase-chushogi-ui/rules";
+import { SEATS, type BoardOrientation, type Seat } from "@stepney141/minase-chushogi-ui/seat";
+import { INITIAL_START_POSITION, formatPositionBase, isInitialStartPosition, type StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import type { EngineAssignment } from "./engines";
 import type {
-  BoardOrientation,
   ConnectionLogEntry,
   ConnectionLogs,
   GameCopyData,
@@ -11,7 +12,6 @@ import type {
   SearchDisplay,
   SearchInfo,
   SearchInfoBySeat,
-  Seat,
   SeatSettings,
   SeatSpinValues,
   SpinField,
@@ -20,9 +20,6 @@ import type {
   TimeControl,
 } from "./types";
 import type { ClockSnapshot, EngineMetadata } from "./game";
-import { parseRuleSet } from "./rules";
-import { INITIAL_START_POSITION, formatPositionBase, isInitialStartPosition } from "./start-position";
-import type { StartPosition } from "./start-position";
 
 const evalScoreFormatter = new Intl.NumberFormat("ja-JP");
 

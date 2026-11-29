@@ -1,19 +1,21 @@
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
+import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 import { boardPanelTemplate, createBoardPanel } from "../shared/board-panel";
 import {
   createConnectionLog,
   logPanelTemplate,
 } from "../shared/connection-log";
-import { queryElement } from "../shared/dom";
+import { fetchDestinations } from "../shared/destinations";
 import { createEvalGraph, evalCardTemplate } from "../shared/eval-graph";
 import { describeGame } from "../shared/game-summary";
 import { createHeader, headerTemplate } from "../shared/header";
-import { tr } from "../shared/i18n";
 import { createKifuPanel, kifuTemplate } from "../shared/kifu-panel";
 import type { PositionDraft } from "../shared/position-editor";
 import { fetchPositionPreview } from "../shared/position-preview";
 import { createSearchInfo, searchInfoTemplate } from "../shared/search-info";
 import { createWorkerSession } from "../shared/worker-session";
-import { INITIAL_START_POSITION } from "../shared/start-position";
 import {
   createSettingsPanel,
   settingsFieldsTemplate,
@@ -48,7 +50,6 @@ import type {
   GameSettings,
   KifuState,
   SearchInfoBySeat,
-  Seat,
 } from "../shared/types";
 
 export function mountHumanVsAiPage(
@@ -111,6 +112,7 @@ export function mountHumanVsAiPage(
     root,
     getDisplayedBoardSfen(kifu),
     humanSeat,
+    fetchDestinations,
     {
       onMove(orig, dest, promote): void {
         boardInput.onMove(orig, dest, promote);

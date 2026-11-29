@@ -1,7 +1,8 @@
-import { formatOptionalNumber, queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { formatOptionalNumber, queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import type { RecordedSearchView } from "./state";
-import type { SearchDisplay, SearchInfoBySeat, Seat } from "./types";
+import type { SearchDisplay, SearchInfoBySeat } from "./types";
 
 export interface SearchInfoView {
   render(searchInfo: SearchInfoBySeat, recorded?: RecordedSearchView): void;

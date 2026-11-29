@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { Evaluation } from "../../crates/engine/web/protocol";
 import { FixedUsiWorker } from "../test/fixed-usi-engine";
-import { INITIAL_START_POSITION } from "./start-position";
+import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 import type { GameSettings } from "./types";
 import { createWorkerSession } from "./worker-session";
 import type { WorkerSessionHandlers } from "./worker-session";

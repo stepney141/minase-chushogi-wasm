@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { queryElement } from "./dom";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
 import { createKifuPanel, kifuTemplate } from "./kifu-panel";
 import { appendKifuEntry, createKifuFromStartPosition, viewKifuPly } from "./state";
 

@@ -1,5 +1,5 @@
-import { queryElement } from "./dom";
-import { tr } from "./i18n";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { tr } from "@stepney141/minase-chushogi-ui/i18n";
 import {
   RULE_EXTRAS,
   RULE_GROUPS,
@@ -7,8 +7,8 @@ import {
   matchingRulePreset,
   parseRuleSet,
   serializeRuleSet,
-} from "./rules";
-import type { RuleSelection } from "./rules";
+} from "@stepney141/minase-chushogi-ui/rules";
+import type { RuleSelection } from "@stepney141/minase-chushogi-ui/rules";
 
 export function ruleSettingsTemplate(): string {
   return `

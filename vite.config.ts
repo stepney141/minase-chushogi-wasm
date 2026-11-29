@@ -12,13 +12,21 @@ const appRevision = process.env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", 
 const cargo = readFileSync(new URL("./Cargo.toml", import.meta.url), "utf8");
 const minaseVersion = /^minase = \{[^}\n]*\bversion = "=(\d+\.\d+\.\d+)"/m.exec(cargo)?.[1];
 if (minaseVersion === undefined) throw new Error("Cargo.toml does not pin an exact minase release version");
+const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url), "utf8"));
+const sharedUiResolved = lock.packages?.["node_modules/@stepney141/minase-chushogi-ui"]?.resolved;
+const sharedUiRevision = typeof sharedUiResolved === "string" ? /#([a-f0-9]{40})$/i.exec(sharedUiResolved)?.[1] : undefined;
+if (sharedUiRevision === undefined) throw new Error("package-lock.json does not pin an exact minase-chushogi-ui commit");
 
 export default defineConfig({
   root: fileURLToPath(site),
   base: "/minase-chushogi-wasm/",
+  resolve: {
+    dedupe: ["shogiground"],
+  },
   define: {
     __APP_REVISION__: JSON.stringify(appRevision),
     __MINASE_VERSION__: JSON.stringify(minaseVersion),
+    __SHARED_UI_REVISION__: JSON.stringify(sharedUiRevision),
   },
   build: {
     rolldownOptions: {

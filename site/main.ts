@@ -1,16 +1,19 @@
+import "./language";
+import "@stepney141/minase-chushogi-ui/styles.css";
 import "./shared/styles.css";
 import net from "../net.json";
 import chartLicense from "../node_modules/chart.js/LICENSE.md?raw";
 import coreLicense from "./licenses/minase-core.txt?raw";
-import pieceLicense from "./pieces/ryoko_1kanji/LICENSE.md?raw";
+import pieceLicense from "@stepney141/minase-chushogi-ui/pieces/ryoko_1kanji/LICENSE.md?raw";
 
-import { queryElement } from "./shared/dom";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { language, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { fetchEngines } from "./shared/engines";
-import { language, tr } from "./shared/i18n";
 
 const INITIAL_RULE_SET = "L0,P0,R1,E0";
 declare const __APP_REVISION__: string;
 declare const __MINASE_VERSION__: string;
+declare const __SHARED_UI_REVISION__: string;
 
 document.documentElement.lang = language();
 document.title = tr({ ja: "minase 中将棋", en: "minase Chu Shogi" });
@@ -21,11 +24,11 @@ queryElement("#site-credits").innerHTML = `
   <details>
     <summary>${tr({ ja: "ソースとライセンス", en: "Source and licenses" })}</summary>
     <p>${tr({
-      ja: `<a id="app-source">この版のソース</a>、<a id="minase-source">minase</a>（<a id="minase-crate">crates.io</a>）`,
-      en: `<a id="app-source">Source of this version</a>, <a id="minase-source">minase</a> (<a id="minase-crate">crates.io</a>)`,
+      ja: `<a id="app-source">この版のソース</a>、<a id="minase-source">minase</a>（<a id="minase-crate">crates.io</a>）、<a id="shared-ui-source">この版の共通の画面部品のソース</a>`,
+      en: `<a id="app-source">Source of this version</a>, <a id="minase-source">minase</a> (<a id="minase-crate">crates.io</a>), <a id="shared-ui-source">Source of the shared UI components in this version</a>`,
     })}</p>
     <ul>
-      <li>${tr({ ja: "アプリ、minase エンジン、", en: "App, minase engine, " })}<a href="https://www.npmjs.com/package/shogiground/v/0.10.3">shogiground</a>${tr({ ja: "：", en: ": " })}<a id="app-license">GPL-3.0-or-later</a></li>
+      <li>${tr({ ja: "アプリ、minase エンジン、共通の画面部品、", en: "App, minase engine, shared UI components, " })}<a href="https://www.npmjs.com/package/shogiground/v/0.10.3">shogiground</a>${tr({ ja: "：", en: ": " })}<a id="app-license">GPL-3.0-or-later</a></li>
       <li><details><summary>${tr({ ja: "minase-core：MIT", en: "minase-core: MIT" })}</summary><pre id="core-notice"></pre></details></li>
       <li><details><summary>${tr({ ja: "Chart.js：MIT", en: "Chart.js: MIT" })}</summary><pre id="chart-notice"></pre></details></li>
       <li>${tr({
@@ -53,6 +56,7 @@ const minaseSource = queryElement<HTMLAnchorElement>("#minase-source");
 minaseSource.href = `https://github.com/stepney141/minase/tree/v${__MINASE_VERSION__}`;
 minaseSource.textContent = `minase ${__MINASE_VERSION__}`;
 queryElement<HTMLAnchorElement>("#minase-crate").href = `https://crates.io/crates/minase/${__MINASE_VERSION__}`;
+queryElement<HTMLAnchorElement>("#shared-ui-source").href = `https://github.com/stepney141/minase-chushogi-ui/tree/${__SHARED_UI_REVISION__}`;
 queryElement<HTMLAnchorElement>("#network-source").href = net.url;
 queryElement("#network-revision").textContent = new URL(net.url).pathname.split("/")[4];
 queryElement("#piece-notice").textContent = pieceLicense;

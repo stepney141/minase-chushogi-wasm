@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { INITIAL_BOARD_SFEN } from "./board";
-import { INITIAL_START_POSITION } from "./start-position";
+import { INITIAL_BOARD_SFEN } from "@stepney141/minase-chushogi-ui/board";
+import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 
 import {
   applyEngineInputs,

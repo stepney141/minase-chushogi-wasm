@@ -1,9 +1,10 @@
 import { Shogiground } from "shogiground";
 import type { Color, MouchEvent, Piece } from "shogiground/types";
 
-import { chuRoleFromForsyth, chuRoleToForsyth } from "./board";
-import { queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { chuRoleFromForsyth, chuRoleToForsyth } from "@stepney141/minase-chushogi-ui/board";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { BoardOrientation } from "@stepney141/minase-chushogi-ui/seat";
 import type { fetchPositionPreview } from "./position-preview";
 import {
   INITIAL_START_POSITION,
@@ -13,9 +14,8 @@ import {
   parseStartPosition,
   replaceSfenBoard,
   replaceSfenTurn,
-} from "./start-position";
-import type { StartPosition } from "./start-position";
-import type { BoardOrientation } from "./types";
+} from "@stepney141/minase-chushogi-ui/start-position";
+import type { StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 
 export interface PositionDraft {
   readonly startPosition: StartPosition;

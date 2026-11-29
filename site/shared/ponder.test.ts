@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GameController } from "./game";
 import type { GameControllerObserver, GameSnapshot } from "./game";
-import { INITIAL_START_POSITION } from "./start-position";
-import type { GameSettings, SearchInfo, Seat } from "./types";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
+import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
+import type { GameSettings, SearchInfo } from "./types";
 
 // The fixture supplies legal moves for both the real and forecast positions.
 const BOARD =

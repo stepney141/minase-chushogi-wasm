@@ -1,7 +1,7 @@
 import type { Key } from "shogiground/types";
 
-import type { BoardView } from "../shared/board";
-import type { Seat } from "../shared/types";
+import type { BoardView } from "@stepney141/minase-chushogi-ui/board";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { stepInput } from "./input-machine";
 import {
   firstStepDests,

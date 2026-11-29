@@ -1,16 +1,14 @@
-import { queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import { SEATS, type Seat } from "@stepney141/minase-chushogi-ui/seat";
+import { formatStartPosition, isInitialStartPosition, type StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import { createRuleSettings, ruleSettingsTemplate } from "./rule-settings";
-import { formatStartPosition, isInitialStartPosition } from "./start-position";
 import { DEFAULT_MOVETIME_MS, effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
-import { SEATS } from "./types";
 import type { EngineAssignment } from "./engines";
 import type { SeatInputs } from "./state";
 import type { GameSnapshot } from "./game";
-import type { StartPosition } from "./start-position";
 import type {
   GameSettings,
-  Seat,
   SeatSettings,
   SeatSpinValues,
   SpinField,

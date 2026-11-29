@@ -1,9 +1,9 @@
-import { queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { describeClock } from "./state";
 import { activityLabel, describeGame } from "./game-summary";
 import type { ClockSnapshot, GameSnapshot } from "./game";
-import type { Seat } from "./types";
 
 export interface GameStatus {
   readonly engineNames: Readonly<Record<Seat, string>>;

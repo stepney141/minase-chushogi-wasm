@@ -2,8 +2,9 @@ import Chart from "chart.js/auto";
 import type { ChartDataset, Plugin } from "chart.js";
 import { getRelativePosition } from "chart.js/helpers";
 
-import { numberFormatter, queryElement } from "./dom";
-import { seatName, tr } from "./i18n";
+import { numberFormatter, queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import {
   EVAL_GRAPH_MIN_LIMIT,
   createEvalGraphPoints,
@@ -19,7 +20,7 @@ import {
   viewPreviousPosition,
 } from "./state";
 import type { EvalGraphDatum, EvalGraphPoint } from "./state";
-import type { KifuState, Seat } from "./types";
+import type { KifuState } from "./types";
 
 export const EVAL_BLACK_COLOR = "#1480c9";
 export const EVAL_WHITE_COLOR = "#fb7d00";

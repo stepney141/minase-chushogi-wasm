@@ -1,6 +1,7 @@
-import { queryElement } from "../shared/dom";
+import "./language";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 import { initializeRules } from "../shared/rules-wasm";
-import { INITIAL_START_POSITION } from "../shared/start-position";
 import { position_preview } from "../wasm/rules.js";
 import gameUrl from "./long-game-9998.txt?url";
 

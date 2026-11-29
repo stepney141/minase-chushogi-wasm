@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import puppeteer, { TimeoutError } from "puppeteer-core";
 import net from "../net.json" with { type: "json" };
+import lock from "../package-lock.json" with { type: "json" };
 
 const UI_TIMEOUT = 8_000;
 const EVALUATION = { nnue: "A型NNUE", pst: "PST＋FM" };
@@ -582,11 +583,15 @@ async function verifyCredits(page) {
   const appCommit = appSource?.url.match(/^https:\/\/github\.com\/stepney141\/minase-chushogi-wasm\/tree\/([a-f0-9]{40})$/)?.[1] ?? null;
   const appLicense = byId.get("app-license");
   const minaseSource = byId.get("minase-source");
+  const sharedUiSource = byId.get("shared-ui-source");
+  const sharedUiRevision = lock.packages["node_modules/@stepney141/minase-chushogi-ui"]?.resolved?.match(/#([a-f0-9]{40})$/i)?.[1];
   const isMit = ({ title, text }, name) => title.includes(name) && title.includes("MIT") &&
     text.includes("Copyright") && text.includes("Permission is hereby granted");
   const checks = {
     panel: credits.title === "ソースとライセンス",
     appSource: appSource?.label === "この版のソース" && appCommit !== null,
+    sharedUiSource: sharedUiRevision !== undefined && sharedUiSource?.label === "この版の共通の画面部品のソース" &&
+      sharedUiSource.url === `https://github.com/stepney141/minase-chushogi-ui/tree/${sharedUiRevision}`,
     minaseTag: minaseSource?.label === "minase 3.2.0" &&
       minaseSource.url === "https://github.com/stepney141/minase/tree/v3.2.0",
     minaseCrate: byId.get("minase-crate")?.url === "https://crates.io/crates/minase/3.2.0",
@@ -601,7 +606,7 @@ async function verifyCredits(page) {
     networkUnmodified: credits.networkText.includes("改変せずに配布"),
     piecesCcBySa4: credits.pieceLicense && credits.pieces.text.includes("CC BY-SA 4.0"),
   };
-  const requiredIds = new Set(["app-source", "minase-source", "minase-crate", "app-license", "network-source"]);
+  const requiredIds = new Set(["app-source", "minase-source", "minase-crate", "shared-ui-source", "app-license", "network-source"]);
   const links = await Promise.all(credits.links.map((link) => checkHttpLink({
     ...link, required: requiredIds.has(link.id) || link.url === ccBy4 || link.url === ccBySa4,
   })));

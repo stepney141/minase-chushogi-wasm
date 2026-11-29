@@ -1,5 +1,5 @@
 import type { GameSnapshot } from "./game";
-import { seatName, tr } from "./i18n";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 
 export interface GameSummary {
   readonly heading: string;

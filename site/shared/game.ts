@@ -1,5 +1,7 @@
-import { seatName, tr } from "./i18n";
-import { parseRuleSet, serializeRuleSet } from "./rules";
+import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import { parseRuleSet, serializeRuleSet } from "@stepney141/minase-chushogi-ui/rules";
+import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
+import { validateStartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import {
   createSearchDisplay,
   effectiveSeatLimits,
@@ -9,8 +11,7 @@ import {
   updateSearchDisplay,
   validateGameSettings,
 } from "./state";
-import type { GameSettings, SearchDisplay, SearchInfo, Seat } from "./types";
-import { validateStartPosition } from "./start-position";
+import type { GameSettings, SearchDisplay, SearchInfo } from "./types";
 
 const WIN_REASONS = new Set([
   "royal-capture",

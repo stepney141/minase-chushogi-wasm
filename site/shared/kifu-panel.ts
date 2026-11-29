@@ -1,5 +1,5 @@
-import { queryElement } from "./dom";
-import { tr } from "./i18n";
+import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
+import { tr } from "@stepney141/minase-chushogi-ui/i18n";
 import {
   getDisplayedPly,
   isViewingLivePosition,
