@@ -8,7 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+tuning = ["minase/tuning"]
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 minase.workspace = true
-minase-core.workspace = true
 wasm-bindgen.workspace = true

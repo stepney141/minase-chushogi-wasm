@@ -9,8 +9,8 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-minase = { git = "https://github.com/stepney141/minase", rev = "0ec16f1bf9d2e09ecae4b56096bfcd3b13dd45ef", default-features = false }
-minase-core = { git = "https://github.com/stepney141/minase", rev = "0ec16f1bf9d2e09ecae4b56096bfcd3b13dd45ef" }
+minase = { git = "https://github.com/stepney141/minase", rev = "0383a9cf4c6a72ec18b08b9353ca9655291a465e", default-features = false }
+minase-core = { git = "https://github.com/stepney141/minase", rev = "0383a9cf4c6a72ec18b08b9353ca9655291a465e" }
 wasm-bindgen = "=0.2.130"
 
 [profile.release]

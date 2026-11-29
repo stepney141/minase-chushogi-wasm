@@ -23,8 +23,29 @@ npm run preview
 `npm run fetch:net` は `net.json` に記載したリビジョンの NNUE 評価ネットを取得し、ファイル長と SHA-256 が一致した場合だけ `site/public/nets/` に保存します。
 ビルドしたサイトは `site/dist/` に出力され、ブラウザは評価ネットを同じサイトから読み込みます。
 
-[試験ページ](http://localhost:4173/minase-chushogi-wasm/probe/)を開くと、初期局面の同期探索が一度走ります。
-最善手の合法性とメモリ使用量を確認し、結果を JSON としてコピーできます。
+## ブラウザでの確認
+
+[`/script/`](http://localhost:4173/minase-chushogi-wasm/script/) は、時刻つきの USI の台本で、探索中の指示に対する応答の順序を確かめます。
+`stop` に対する応答の遅延、`ponderhit` の後の締切の超過、および wasm の線形メモリの大きさも測ります。
+URL の引数 `evaluation=nnue` で評価関数を指定し、`pollIntervalMs` と `byoyomiMarginMs`（0〜999）で測定時の設定を上書きできます。
+`evaluation=pst` はこの版では未対応です。
+
+[`/deep/`](http://localhost:4173/minase-chushogi-wasm/deep/) は、探索の調整用の wasm で深さ 19 まで探索し、照会した手数、各深さのノード数、および最善手を記録します。
+既定の台本は 473 手目まで進める `site/public/deep/deep-recursion-k473.usi` です。
+474 手目まで進める台本は、URL の引数 `script=deep/deep-recursion.usi` で指定できます。
+別の台本を `site/public/` に置くと、URL の引数 `script=deep/other.usi` などで、配信先のルートからの相対パスを指定できます。
+台本は `isready` を含み、最終行を `go depth 19` にしてください。
+完了まで数分かかることがあります。
+両方のページに、結果をコピーできる JSON 欄があります。
+
+ビルド後、次のコマンドを実行すると、ローカルのプレビューが立ち上がり、Linux の `google-chrome-stable` または `firefox` がヘッドレスでページを開きます。
+結果の JSON は標準出力に出ます。
+
+```sh
+npm run --silent check:browsers -- --page script --browser chrome
+npm run --silent check:browsers -- --page script --browser firefox
+npm run --silent check:browsers -- --page deep --browser chrome
+```
 
 規則照会の移植元は [minase-gui の `dc03a6c`](https://github.com/stepney141/minase-gui/blob/dc03a6c52bcc2013718c8cfa150ba2613426946f/src/main.rs) です。
 

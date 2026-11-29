@@ -10,7 +10,8 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         index: fileURLToPath(new URL("index.html", site)),
-        probe: fileURLToPath(new URL("probe/index.html", site)),
+        script: fileURLToPath(new URL("script/index.html", site)),
+        deep: fileURLToPath(new URL("deep/index.html", site)),
       },
     },
   },

@@ -42,7 +42,7 @@ jobs:
       - run: npm ci
       - name: Test native rules queries
         run: cargo test --locked -p minase-wasm-rules
-      - name: Build the wasm modules and bindings
+      - name: Build the engine, tuning engine, and rules wasm modules
         run: PATH="$RUNNER_TEMP/wasm-bindgen/bin:$PATH" npm run build:wasm
       - name: Download and verify the evaluation network
         run: npm run fetch:net

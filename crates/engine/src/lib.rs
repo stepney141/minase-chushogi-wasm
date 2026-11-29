@@ -1,41 +1,57 @@
 #![cfg(target_arch = "wasm32")]
 
-use std::{fmt, num::NonZeroUsize, time::Duration};
+use std::{fmt, time::Duration};
 
-use minase::{
-    eval::nnue::{NetworkFile, decode_network_file},
-    search::{
-        HistoryTables, SearchClock, SearchLimits, SearchSnapshot, TranspositionTable,
-        search_on_current_thread,
-    },
-};
-use minase_core::{
-    Game, Rules,
-    notation::{sfen::parse_extended_sfen, usi},
-    rules::parse_rule_set,
+use minase::protocol::usi::local::{
+    DriveStatus, LocalEvaluation, LocalHost, LocalSessionConfig, LocalUsiSession, ReceivedLine,
 };
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    type InboxLine;
+
+    #[wasm_bindgen(method, getter)]
+    fn line(this: &InboxLine) -> String;
+    #[wasm_bindgen(method, getter, js_name = receivedMs)]
+    fn received_ms(this: &InboxLine) -> f64;
+
+    #[wasm_bindgen(js_namespace = ["globalThis", "minaseEngineHost"])]
+    fn take_line() -> Option<InboxLine>;
+    #[wasm_bindgen(js_namespace = ["globalThis", "minaseEngineHost"])]
+    fn emit_line(line: &str);
+    #[wasm_bindgen(js_namespace = ["globalThis", "minaseEngineHost"])]
     fn now_ms() -> f64;
+    #[wasm_bindgen(js_namespace = ["globalThis", "minaseEngineHost"], suspending)]
+    fn yield_to_host(ply: u32);
 }
 
-struct BrowserClock {
-    start_ms: f64,
-}
+struct BrowserHost;
 
-impl SearchClock for BrowserClock {
-    fn elapsed(&self) -> Duration {
-        Duration::from_secs_f64((now_ms() - self.start_ms) / 1_000.0)
+impl LocalHost for BrowserHost {
+    fn take_line(&self) -> Option<ReceivedLine> {
+        take_line().map(|input| ReceivedLine {
+            line: input.line(),
+            received_ms: input.received_ms(),
+        })
+    }
+
+    fn emit_line(&self, line: &str) {
+        emit_line(line);
+    }
+
+    fn now_ms(&self) -> f64 {
+        now_ms()
+    }
+
+    fn yield_to_host(&self, ply: u32) {
+        yield_to_host(ply);
     }
 }
 
 #[derive(Debug)]
 enum InputError {
     InvalidSha256,
-    Sha256Mismatch,
     InvalidUnsignedInteger(&'static str),
 }
 
@@ -43,7 +59,6 @@ impl fmt::Display for InputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidSha256 => f.write_str("expected SHA-256 must contain 64 hex digits"),
-            Self::Sha256Mismatch => f.write_str("NNUE file SHA-256 does not match the expected digest"),
             Self::InvalidUnsignedInteger(field) => write!(f, "{field} must be a 32-bit unsigned integer"),
         }
     }
@@ -75,93 +90,40 @@ fn unsigned_integer(value: f64, field: &'static str) -> Result<u32, InputError> 
 }
 
 #[wasm_bindgen]
-pub struct Engine {
-    network: NetworkFile,
-    histories: HistoryTables,
-}
+pub struct Engine(LocalUsiSession);
 
 #[wasm_bindgen]
-pub fn initialize(bytes: &[u8], expected_sha256: &str) -> Result<Engine, JsError> {
-    let expected = parse_sha256(expected_sha256)?;
-    let network = decode_network_file(bytes)?;
-    if network.sha256() != &expected {
-        return Err(InputError::Sha256Mismatch.into());
-    }
-    Ok(Engine {
-        network,
-        histories: HistoryTables::new(NonZeroUsize::MIN),
-    })
+pub fn initialize(
+    bytes: &[u8],
+    expected_sha256: &str,
+    hash_default_mib: f64,
+    hash_max_mib: f64,
+    poll_interval_ms: f64,
+    byoyomi_margin_ms: f64,
+) -> Result<Engine, JsError> {
+    let config = LocalSessionConfig {
+        evaluation: LocalEvaluation::Nnue {
+            bytes,
+            expected_sha256: parse_sha256(expected_sha256)?,
+        },
+        hash_default_mib: unsigned_integer(hash_default_mib, "default USI_Hash")? as usize,
+        hash_max_mib: unsigned_integer(hash_max_mib, "maximum USI_Hash")? as usize,
+        poll_interval: Duration::from_millis(u64::from(unsigned_integer(
+            poll_interval_ms,
+            "poll interval (ms)",
+        )?)),
+        byoyomi_margin_ms: u64::from(unsigned_integer(byoyomi_margin_ms, "ByoyomiMargin")?),
+    };
+    Ok(Engine(LocalUsiSession::new(config)?))
 }
 
-#[wasm_bindgen]
-impl Engine {
-    pub fn search(
-        &mut self,
-        sfen: &str,
-        rule_set: &str,
-        depth: f64,
-        hash_mib: f64,
-    ) -> Result<SearchOutcome, JsError> {
-        let limits = SearchLimits::new(Some(unsigned_integer(depth, "depth")?), None, None, None)?;
-        let hash_mib = unsigned_integer(hash_mib, "transposition table MiB")? as usize;
-        let rules = Rules::from_codes(&parse_rule_set(rule_set)?)?;
-        let position = parse_extended_sfen(sfen, rules.moves)?.restore_position()?;
-        let snapshot = SearchSnapshot::from_game(&Game::from_position(rules, position))?;
-        let mut tt = TranspositionTable::new(hash_mib)?;
-        let clock = BrowserClock { start_ms: now_ms() };
-        let completion = search_on_current_thread(
-            self.network.network().as_ref(),
-            &snapshot,
-            &limits,
-            &mut tt,
-            &mut self.histories,
-            &clock,
-            None,
-        )?;
-        let result = completion.result;
-        Ok(search_outcome(
-            usi::text_generated(snapshot.position(), result.best_move),
-            result.score,
-            result.depth,
-            result.nodes,
-            completion.elapsed.as_secs_f64() * 1_000.0,
-        ))
-    }
+#[allow(deprecated)] // wasm-bindgen's JSPI interface is experimental.
+#[wasm_bindgen(jspi)]
+pub fn drive(engine: &mut Engine) -> Result<bool, JsError> {
+    Ok(engine.0.drive(&BrowserHost)? == DriveStatus::Quit)
 }
 
 #[wasm_bindgen]
 pub fn linear_memory_bytes() -> f64 {
     core::arch::wasm32::memory_size::<0>() as f64 * 65_536.0
 }
-
-#[wasm_bindgen(inline_js = "
-export function search_outcome(bestMove, score, depth, nodes, elapsedMs) {
-    return { bestMove, score, depth, nodes, elapsedMs };
-}
-")]
-extern "C" {
-    fn search_outcome(
-        best_move: String,
-        score: i32,
-        depth: u32,
-        nodes: u64,
-        elapsed_ms: f64,
-    ) -> SearchOutcome;
-}
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(typescript_type = "SearchOutcome")]
-    pub type SearchOutcome;
-}
-
-#[wasm_bindgen(typescript_custom_section)]
-const SEARCH_OUTCOME_TS: &str = r#"
-export interface SearchOutcome {
-    bestMove: string;
-    score: number;
-    depth: number;
-    nodes: bigint;
-    elapsedMs: number;
-}
-"#;
