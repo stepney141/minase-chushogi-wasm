@@ -62,7 +62,54 @@ npm run --silent check:browsers -- --page deep --browser chrome
 npm run --silent check:browsers -- --page preview --browser chrome
 npm run --silent check:browsers -- --page preview --browser firefox
 npm run --silent check:browsers -- --page no-jspi --browser chrome
+npm run --silent check:browsers -- --page no-jspi --browser firefox
 ```
+
+Firefox の `no-jspi` は `javascript.options.wasm_js_promise_integration` をオフにし、WebAssembly 自体は使える状態で、対局画面の代わりに非対応の理由が表示されることを確かめます。
+Chrome の `no-jspi` は JSPI だけを無効にできないため、WebAssembly を無効にして同じ表示を確かめます。
+
+### 対局の E2E 確認
+
+ビルド後に `npm run --silent e2e:play` を実行すると、プレビューで配信した対局画面を開き、設定欄と盤を操作して本物の wasm と対局します。
+人間側は盤に表示された合法な移動先から、シード付きの乱数で着手を選びます。
+
+```sh
+npm run --silent e2e:play -- --browser chrome --evaluation nnue
+npm run --silent e2e:play -- --browser firefox --evaluation pst --seat white --ponder --multipv 3
+npm run --silent e2e:play -- --browser firefox --mode switch --evaluation nnue
+npm run --silent e2e:play -- --browser firefox --evaluation nnue --time byoyomi --main-seconds 0 --byoyomi-seconds 1 --ponder --games 20 --limit-seconds 600
+```
+
+| 引数 | 指定値 |
+| --- | --- |
+| `--browser` | 必須。`chrome` または `firefox` |
+| `--evaluation` | `nnue`（既定）または `pst` |
+| `--seat` | 人間の手番。`black`（既定）または `white` |
+| `--time` | `movetime`（既定）は固定思考時間。`--movetime-ms` の既定は 25 ms |
+| | `clock` は秒読みなし。`--main-seconds` の既定は 300 秒 |
+| | `byoyomi` は秒読みあり。`--main-seconds` の既定は 0 秒、`--byoyomi-seconds` の既定は 1 秒 |
+| `--ponder` | 先読みを有効にする |
+| `--multipv` | 読み筋の本数。既定は 1 |
+| `--games` | `play` の局数。既定は 1 |
+| `--rules` | `lishogi`（既定）、`federation`、`hachu` のいずれか |
+| `--seed` | 0 以上 2³² 未満の整数。既定は 1。2 局目以降は 1 ずつ増やす |
+| `--limit-seconds` | 1 局あたりの上限。既定は 300 秒 |
+
+`--mode play`（既定）は同じ評価関数で続けて対局します。
+`--mode switch` は 1 局目を終えた画面で評価関数を切り替え、2 局目を指します。
+結果は標準出力の JSON に記録し、時間切れやエラーが検出された場合は終了コード 1 を返します。
+上限に達して投了した局は `cutoff` と記録し、完了した局には数えません。
+
+```sh
+npm run --silent e2e:play -- --browser chrome --mode restart
+xvfb-run -a npm run --silent e2e:play -- --browser firefox --mode background
+```
+
+`--mode restart` は、中止（先読みの有無と最初の `readyok` の前）および人間側の時間切れの直後に同じ画面で再戦し、接続ログと棋譜を照合します。
+`--mode background` は、先読みが始まった人間の手番で別のタブを前面にし、持ち時間を過ぎてから対局のタブに戻します。
+このモードでは `--main-seconds`（既定は 10 秒）を変えられます。
+実際にタブを切り替えるため、画面を表示するブラウザを使い、ディスプレイのない環境では上のように `xvfb-run` で起動します。
+接続ログに終局後の `bestmove` がなければエンジン側で破棄されたと記録し、届いたときは区切りまでに着手やエラーになっていないことを確認します。
 
 ## ライセンス
 

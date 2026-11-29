@@ -1,0 +1,599 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import puppeteer, { TimeoutError } from "puppeteer-core";
+import { preview } from "vite";
+
+const UI_TIMEOUT = 8_000;
+const EVALUATION = { nnue: "A型NNUE", pst: "PST＋FM" };
+const opposite = (seat) => seat === "black" ? "white" : "black";
+const winLabel = (seat) => seat === "black" ? "先手勝ち" : "後手勝ち";
+const timeoutLabel = (seat) => seat === "black" ? "先手の時間切れ" : "後手の時間切れ";
+
+function readOptions() {
+  const { values } = parseArgs({ options: Object.fromEntries([
+    "mode", "browser", "evaluation", "seat", "time", "movetime-ms", "main-seconds",
+    "byoyomi-seconds", "multipv", "games", "rules", "seed", "limit-seconds", "ponder",
+  ].map((name) => [name, { type: name === "ponder" ? "boolean" : "string" }])) });
+  function choice(name, choices, defaultValue) {
+    const value = values[name] ?? defaultValue;
+    assert(choices.includes(value), `--${name}: ${choices.join(" | ")}`);
+    return value;
+  }
+  function integer(name, defaultValue, min = 1, max = 2_147_483_647) {
+    const value = values[name] ?? String(defaultValue);
+    const number = Number(value);
+    assert(/^\d+$/.test(value) && Number.isInteger(number) && number >= min && number <= max,
+      `--${name}: ${min}〜${max} の整数を指定してください。`);
+    return number;
+  }
+  const browser = choice("browser", ["chrome", "firefox"]);
+  const mode = choice("mode", ["play", "switch", "restart", "background"], "play");
+  const time = mode === "background" ? "clock" : choice("time", ["movetime", "clock", "byoyomi"], "movetime");
+  const scenarioSettings = mode === "restart" || mode === "background"
+    ? ["seat", "time", "movetime-ms", "byoyomi-seconds", "ponder", "limit-seconds"] : [];
+  for (const name of [
+    ...scenarioSettings,
+    ...(mode !== "play" ? ["games"] : []),
+    ...(time === "movetime" ? ["main-seconds"] : ["movetime-ms"]),
+    ...(time !== "byoyomi" ? ["byoyomi-seconds"] : []),
+  ]) assert(values[name] === undefined, `--${name} はこのモード・時間方式では指定できません。`);
+  const mainSeconds = time === "movetime" ? 0 : integer("main-seconds", mode === "background" ? 10 : time === "clock" ? 300 : 0,
+    time === "byoyomi" ? 0 : 1, 2_000_000);
+  const byoyomiSeconds = time === "byoyomi" ? integer("byoyomi-seconds", 1, 1, 100_000) : 0;
+  return {
+    browser, mode, time, mainSeconds, byoyomiSeconds,
+    evaluation: choice("evaluation", Object.keys(EVALUATION), "nnue"),
+    seat: choice("seat", ["black", "white"], "black"),
+    rules: choice("rules", ["lishogi", "federation", "hachu"], "lishogi"),
+    movetimeMs: integer("movetime-ms", 25),
+    multipv: integer("multipv", 1),
+    games: mode === "switch" ? 2 : integer("games", 1),
+    seed: integer("seed", 1, 0, 0xffff_ffff),
+    limitSeconds: integer("limit-seconds", 300, 1, 2_000_000),
+    ponder: values.ponder === true,
+  };
+}
+
+// Seeded selection independent of the DOM order of animated piece elements.
+function picker(seed) {
+  return (options) => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let value = Math.imul(seed ^ (seed >>> 15), seed | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return options[Math.floor(((value ^ (value >>> 14)) >>> 0) / 2 ** 32 * options.length)];
+  };
+}
+
+async function waitFor(page, condition, args = [], timeout = UI_TIMEOUT) {
+  const handle = await page.waitForFunction(condition, { timeout, polling: "raf" }, ...args);
+  try {
+    return await handle.jsonValue();
+  } finally {
+    await handle.dispose();
+  }
+}
+
+function readScreen() {
+  const text = (selector) => document.querySelector(selector)?.textContent.trim() ?? "";
+  return {
+    heading: text("#status-heading"),
+    result: text("#game-result"),
+    reason: text("#termination-reason"),
+    plies: Number.parseInt(text("#move-count"), 10) || 0,
+    statusErrors: Array.from(document.querySelectorAll("#connection-state.error, #settings-status.error, #app > [role=alert]"),
+      (element) => element.textContent.trim()),
+    clocks: Object.fromEntries(["black", "white"].map((seat) => [seat, text(`#${seat}-clock`)])),
+  };
+}
+
+// Each refresh of the visible log rewrites its rolling window. Record the last
+// line of every refresh, even when several refreshes occur in a single task.
+async function observeConnectionLog(page) {
+  return page.mainFrame().isolatedRealm().evaluateHandle(() => {
+    const lines = [];
+    const observer = new MutationObserver((records) => {
+      let lastLine;
+      const flush = () => {
+        if (lastLine !== undefined) lines.push({ atMs: performance.now(), line: lastLine });
+        lastLine = undefined;
+      };
+      for (const { target, addedNodes, removedNodes } of records) {
+        if (!target.matches?.(".log-lines")) continue;
+        if (removedNodes.length > 0) flush();
+        for (const node of addedNodes) {
+          if (node.nodeName === "CODE") lastLine = node.textContent;
+        }
+      }
+      flush();
+    });
+    observer.observe(document.querySelector("#log-slot"), { childList: true, subtree: true });
+    return lines;
+  });
+}
+
+function collectErrors(screen, log, pageErrors) {
+  return {
+    status: screen.statusErrors,
+    controller: screen.heading === "異常停止" ? [screen.reason] : [],
+    usi: log.filter(({ line }) => line.startsWith("← info string error:")).map(({ line }) => line.slice(2)),
+    page: pageErrors,
+  };
+}
+
+const noErrors = (errors) => Object.values(errors).every((lines) => lines.length === 0);
+
+async function waitToStart(page) {
+  await waitFor(page, () => document.querySelector("#start-game:enabled, #connection-state.error, #app > [role=alert]") !== null);
+  const screen = await page.evaluate(readScreen);
+  assert.deepEqual(screen.statusErrors, []);
+}
+
+async function fillNumber(page, selector, value) {
+  await page.click(selector);
+  await page.keyboard.down("Control");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  await page.keyboard.type(String(value));
+}
+
+async function configure(page, options) {
+  await waitToStart(page);
+  const radio = `input[name="human-seat"][value="${options.seat}"]`;
+  if (!await page.$eval(radio, (element) => element.checked)) await page.click(radio);
+  await waitToStart(page);
+  const engine = `#${opposite(options.seat)}`;
+  const evaluation = EVALUATION[options.evaluation];
+  if (await page.$eval(`${engine}-engine`, (element) => element.value) !== evaluation) {
+    assert.deepEqual(await page.select(`${engine}-engine`, evaluation), [evaluation]);
+    await waitToStart(page);
+  }
+  assert.deepEqual(await page.select("#rule-preset", options.rules), [options.rules]);
+  if (await page.$eval(`${engine}-ponder`, (element) => element.checked) !== options.ponder) {
+    await page.click(`${engine}-ponder`);
+  }
+  await fillNumber(page, `${engine}-multipv`, options.multipv);
+  if (options.time === "movetime") {
+    await page.click('input[name="timeMode"][value="movetime"]');
+    await fillNumber(page, `${engine}-movetime`, options.movetimeMs);
+  } else {
+    await page.click('input[name="timeMode"][value="clock"]');
+    await fillNumber(page, "#main-minutes", Math.floor(options.mainSeconds / 60));
+    await fillNumber(page, "#main-seconds", options.mainSeconds % 60);
+    await fillNumber(page, "#byoyomi-seconds", options.byoyomiSeconds);
+  }
+}
+
+async function waitForHumanTurn(page, seat, afterPly, timeout) {
+  return waitFor(page, (seat, afterPly) => {
+    if (document.querySelector("#game-termination:not([hidden]), #settings-status.error, #connection-state.error")) {
+      return { ended: true };
+    }
+    const plies = Number.parseInt(document.querySelector("#move-count").textContent, 10);
+    return plies > afterPly && document.querySelector(`#${seat}-seat.active`) &&
+      document.querySelector(`#${seat}-activity`).textContent.includes("入力待ち") && { plies };
+  }, [seat, afterPly], timeout);
+}
+
+// Drive pointer events at the centre of the actual square (Shogiground listens
+// on the board, not on the individual square nodes).
+async function clickSquare(page, key) {
+  const point = await page.evaluate((key) => {
+    const square = Array.from(document.querySelectorAll("#board sg-squares > sq")).find((sq) => sq.sgKey === key);
+    let box = square.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight || box.left < 0 || box.right > innerWidth) {
+      square.scrollIntoView({ block: "center", inline: "nearest" });
+      box = square.getBoundingClientRect();
+    }
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  }, key);
+  await page.mouse.click(...point);
+}
+
+async function waitForBoard(page, seat, plies, timeout) {
+  return waitFor(page, (engineColor, plies) => {
+    if (document.querySelector("#game-termination:not([hidden])")) return { ended: true };
+    if (plies === 0) return { ended: false };
+    const move = document.querySelector("#kifu-list button:last-child code").textContent;
+    const path = move.match(/(?:1[0-2]|[1-9])[a-l]/g);
+    const squares = new Set(path);
+    const shown = Array.from(document.querySelectorAll("#board sq.last-dest"), (square) => square.sgKey);
+    const arrived = Array.from(document.querySelectorAll("#board sg-pieces > piece:not(.fading)")).some(
+      (piece) => piece.sgKey === path.at(-1) && piece.sgColor === engineColor,
+    );
+    return arrived && shown.length === squares.size && shown.every((key) => squares.has(key)) && { ended: false };
+  }, [seat === "black" ? "gote" : "sente", plies], Math.min(UI_TIMEOUT, timeout));
+}
+
+async function playHumanTurn(page, seat, plies, pick, timeLeft = () => UI_TIMEOUT, excludedOrigin) {
+  // In a two-step animation the intermediate board ignores clicks. On a
+  // return move even the intermediate highlights match; check the piece too.
+  if ((await waitForBoard(page, seat, plies, timeLeft())).ended) return;
+  const origins = await page.evaluate((color, excluded) => Array.from(new Set(Array.from(
+    document.querySelectorAll("#board sg-pieces > piece:not(.fading)"),
+    (piece) => piece.sgColor === color && piece.sgKey !== excluded ? piece.sgKey : null,
+  ).filter(Boolean))).sort(), seat === "black" ? "sente" : "gote", excludedOrigin ?? null);
+  while (origins.length > 0) {
+    const origin = pick(origins);
+    timeLeft();
+    await clickSquare(page, origin);
+    const choices = await waitFor(page, (key, ply) => {
+      if (document.querySelector("#game-termination:not([hidden])") ||
+          Number.parseInt(document.querySelector("#move-count").textContent, 10) !== ply) return { ended: true };
+      const selected = document.querySelector("#board sq.selected");
+      return selected?.sgKey === key && {
+        dests: Array.from(document.querySelectorAll("#board sq.dest"), (square) => square.sgKey).sort(),
+      };
+    }, [origin, plies], Math.min(UI_TIMEOUT, timeLeft()));
+    if (choices.ended) return;
+    if (choices.dests.length === 0) {
+      origins.splice(origins.indexOf(origin), 1);
+      continue;
+    }
+
+    timeLeft();
+    const first = pick(choices.dests);
+    await clickSquare(page, first);
+    const next = await waitFor(page, (key, ply) => {
+      if (document.querySelector("#game-termination:not([hidden])") ||
+          Number.parseInt(document.querySelector("#move-count").textContent, 10) !== ply) return { done: true };
+      if (document.querySelector("#board sg-promotion").getClientRects().length > 0) return { promotion: true };
+      const dests = Array.from(document.querySelectorAll("#board sq.dest"), (square) => square.sgKey).sort();
+      return document.querySelector("#board sq.selected")?.sgKey === key && dests.length > 0 && { dests };
+    }, [first, plies], Math.min(UI_TIMEOUT, timeLeft()));
+    if (next.promotion) {
+      timeLeft();
+      await page.click(`#board sg-promotion-choices > piece:nth-child(${pick([1, 2])})`);
+    } else if (next.dests) {
+      timeLeft();
+      await clickSquare(page, pick(next.dests));
+    }
+    return;
+  }
+  throw new Error(`棋譜${plies}手目で盤に合法な移動先が表示されませんでした。`);
+}
+
+function readBarrier(lines) {
+  const gameover = lines.findLastIndex(({ line }, i) => /^→ gameover(?: |$)/.test(line) && lines[i + 1]?.line === "→ isready");
+  if (gameover === -1) return null;
+  const ready = lines.findIndex(({ line }, i) => i > gameover && line === "← readyok");
+  return ready === -1 ? null : { gameover, ready };
+}
+
+async function waitForDrain(log) {
+  const deadline = performance.now() + UI_TIMEOUT;
+  while (true) {
+    if (await log.evaluate(readBarrier)) return;
+    assert(performance.now() < deadline, "gameover の後に isready / readyok の区切りがありません。");
+    await delay(20);
+  }
+}
+
+async function playGame(page, log, pageErrors, options, seed) {
+  const pick = picker(seed);
+  const mark = pageErrors.length;
+  await log.evaluate((lines) => { lines.length = 0; });
+  let startedAt = performance.now();
+  let endedAt;
+  let cutoff = false;
+  let failure = null;
+  try {
+    await configure(page, options);
+    startedAt = performance.now();
+    await page.click("#start-game");
+    const deadline = startedAt + options.limitSeconds * 1_000;
+    const timeLeft = () => {
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) throw new TimeoutError("対局の上限時間を超えました。");
+      return remaining;
+    };
+    try {
+      for (let previous = -1;;) {
+        const turn = await waitForHumanTurn(page, options.seat, previous, timeLeft());
+        if (turn.ended) break;
+        await playHumanTurn(page, options.seat, turn.plies, pick, timeLeft);
+        previous = turn.plies;
+      }
+    } catch (error) {
+      if (!(error instanceof TimeoutError) || performance.now() < deadline) throw error;
+      cutoff = true;
+      const resign = await waitFor(page, () => {
+        if (document.querySelector("#resign-game:enabled")) return "playing";
+        if (document.querySelector("#game-termination:not([hidden])")) return "finished";
+        return false;
+      });
+      if (resign === "playing") await page.click("#resign-game");
+    }
+    endedAt = performance.now();
+    const screen = await page.evaluate(readScreen);
+    if (screen.heading === "対局終了") await waitForDrain(log);
+  } catch (error) {
+    failure = error.message;
+  }
+  const screen = await page.evaluate(readScreen);
+  const lines = await log.jsonValue();
+  const errors = collectErrors(screen, lines, pageErrors.slice(mark));
+  const aiTimeout = screen.reason === timeoutLabel(opposite(options.seat));
+  const humanTimeout = screen.reason === timeoutLabel(options.seat);
+  const completed = !cutoff && screen.heading === "対局終了";
+  const kind = cutoff ? "cutoff" : !completed ? "failed" : screen.result === "引き分け" ? "draw"
+    : screen.result === winLabel(options.seat) ? "human-win" : "ai-win";
+  return {
+    pass: completed && noErrors(errors) && failure === null && !aiTimeout && !humanTimeout,
+    evaluation: options.evaluation, seed, kind, completed, result: screen.result, reason: screen.reason,
+    plies: screen.plies, aiTimeout, humanTimeout, errors, failure, elapsedMs: Math.round((endedAt ?? performance.now()) - startedAt),
+    ponderSearches: lines.filter(({ line }) => line.startsWith("→ go ponder ")).length,
+    multiPvRanks: [...new Set(lines.flatMap(({ line }) => line.match(/^← info .*\bmultipv (\d+)/)?.[1] ?? []))].map(Number).sort((a, b) => a - b),
+    ...(!completed || !noErrors(errors) || failure !== null || aiTimeout || humanTimeout ? { logTail: lines.slice(-30) } : {}),
+  };
+}
+
+// Activate real buttons without letting a Worker reply task run between them.
+// This makes the ordering in the two immediate-cancel cases reproducible.
+async function clickInSameTask(page, ...selectors) {
+  return page.evaluate((selectors) => selectors.map((selector) => {
+    const button = document.querySelector(`${selector}:enabled`);
+    if (button === null) throw new Error(`${selector} は押せません。`);
+    button.click();
+    return document.querySelector("#termination-reason").textContent;
+  }), selectors);
+}
+
+// A visible UI transition triggers the button click. The observer neither
+// delays the Worker nor supplies a synthetic USI response.
+async function armActivation(page, selector, expected, buttons) {
+  return page.evaluateHandle((selector, expected, buttons) => {
+    const element = document.querySelector(selector);
+    const result = { triggered: false, reason: null, failure: null, disconnect: () => observer.disconnect() };
+    const observer = new MutationObserver(() => {
+      if (selector === "#log-slot" ? element.querySelector(".log-lines code:last-child")?.textContent !== expected
+        : element.textContent !== expected) return;
+      observer.disconnect();
+      result.triggered = true;
+      result.reason = document.querySelector("#termination-reason").textContent || null;
+      for (const selector of buttons) {
+        const button = document.querySelector(`${selector}:enabled`);
+        if (!button) {
+          result.failure = `${selector} は押せません。`;
+          return;
+        }
+        button.click();
+        const reason = document.querySelector("#termination-reason").textContent;
+        if (reason) result.reason = reason;
+      }
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return result;
+  }, selector, expected, buttons);
+}
+
+async function verifyRestart(page, log, pageErrors, options, scenario) {
+  const mark = pageErrors.length;
+  await log.evaluate((lines) => { lines.length = 0; });
+  const settings = {
+    ...options,
+    seat: scenario === "human-timeout" ? "black" : "white",
+    time: scenario === "human-timeout" ? "clock" : "movetime",
+    mainSeconds: 1, byoyomiSeconds: 0, movetimeMs: 500, ponder: scenario === "ponder-cancel",
+  };
+  const pick = picker(options.seed);
+  let reason;
+  let aiMove;
+  let failure = null;
+  let activation;
+  try {
+    await configure(page, settings);
+    if (scenario === "before-readyok") {
+      [, reason] = await clickInSameTask(page, "#start-game", "#stop-game", "#start-game");
+    } else {
+      if (scenario === "human-timeout") {
+        activation = await armActivation(page, "#termination-reason", timeoutLabel(settings.seat), ["#start-game"]);
+      }
+      await page.click("#start-game");
+      if (scenario === "ponder-cancel") {
+        const turn = await waitForHumanTurn(page, settings.seat, 0);
+        assert(!turn.ended);
+        const lines = await log.jsonValue();
+        const prediction = lines.findLast(({ line }) => line.startsWith("← bestmove "))?.line.match(/ ponder ((?:1[0-2]|[1-9])[a-l])/);
+        assert(prediction && lines.some(({ line }) => line.startsWith("→ go ponder ")), "中止前に先読みが始まりませんでした。");
+        activation = await armActivation(page, "#log-slot", "→ stop", ["#stop-game", "#start-game"]);
+        await playHumanTurn(page, settings.seat, turn.plies, pick, undefined, prediction[1]);
+      } else if (scenario === "search-cancel") {
+        await waitFor(page, () => document.querySelector("#black-activity").textContent.includes("思考中"));
+        [reason] = await clickInSameTask(page, "#stop-game", "#start-game");
+      }
+    }
+
+    if (scenario === "human-timeout") {
+      await waitFor(page, () => document.querySelectorAll(".log-lines code.sent").length > 0 &&
+        [...document.querySelectorAll(".log-lines code.sent")].filter((line) => line.textContent === "→ usinewgame").length === 2);
+      const human = await waitForHumanTurn(page, settings.seat, -1);
+      assert(!human.ended);
+      await playHumanTurn(page, settings.seat, human.plies, pick);
+    }
+    const next = await waitForHumanTurn(page, settings.seat, settings.seat === "white" ? 0 : 1);
+    assert(!next.ended, "再戦でAIの着手後に人間の手番になりませんでした。");
+    if (activation !== undefined) {
+      const result = await activation.evaluate(({ triggered, reason, failure }) => ({ triggered, reason, failure }));
+      assert(result.triggered && !result.failure, result.failure ?? "再戦を開始できませんでした。");
+      reason = result.reason;
+    }
+    aiMove = await page.$eval(settings.seat === "white" ? "#kifu-list button:first-child code" : "#kifu-list button:nth-child(2) code",
+      (element) => element.textContent);
+  } catch (error) {
+    failure = error.message;
+  } finally {
+    if (activation !== undefined) {
+      await activation.evaluate((result) => result.disconnect());
+      await activation.dispose();
+    }
+  }
+  const screen = await page.evaluate(readScreen);
+  const trace = await log.jsonValue();
+  const lines = trace.map(({ line }) => line);
+  const errors = collectErrors(screen, trace, pageErrors.slice(mark));
+  const end = lines.findIndex((line) => /^→ gameover(?: |$)/.test(line));
+  const restart = lines.indexOf("→ usinewgame", end + 1);
+  const startOfSetup = lines.indexOf("→ isready");
+  const beforeNewGame = lines.slice(scenario === "before-readyok" ? startOfSetup : end, restart);
+  const readyReplies = beforeNewGame.filter((line) => line === "← readyok").length;
+  const newGame = lines.slice(restart);
+  const go = newGame.findIndex((line) => /^→ go (?!ponder )/.test(line));
+  const legal = newGame.slice(0, go).findLast((line) => line.startsWith("← moves "))?.slice(8).split(" ");
+  const bestmoves = newGame.filter((line) => line.startsWith("← bestmove "));
+  const lateBestmoves = beforeNewGame.filter((line) => line.startsWith("← bestmove "));
+  const pass = failure === null && noErrors(errors) && end >= 0 && restart > end && lines[end + 1] === "→ isready" &&
+    readyReplies === (scenario === "before-readyok" ? 3 : 2) &&
+    (scenario !== "before-readyok" || lines.indexOf("← readyok") > end) &&
+    reason === (scenario === "human-timeout" ? timeoutLabel(settings.seat) : "利用者による中止") &&
+    (scenario !== "ponder-cancel" || lateBestmoves.length === 1) &&
+    go >= 0 && bestmoves.length === 1 && newGame.indexOf(bestmoves[0]) > go &&
+    bestmoves[0].split(" ")[2] === aiMove && legal?.includes(aiMove) === true;
+  // Close the replay only after taking the evidence, so its own gameover is not
+  // counted as a boundary of the game under test.
+  if (screen.heading === "対局中" || screen.heading === "対局準備中") await page.click("#stop-game");
+  return { pass, scenario, reason, aiMove, readyReplies, lateBestmoves, errors, failure, trace };
+}
+
+async function verifyBackground(browser, page, log, pageErrors, options) {
+  const settings = { ...options, seat: "white", time: "clock", byoyomiSeconds: 0, ponder: true };
+  const other = await browser.newPage();
+  let hiddenAt;
+  let visibleAt;
+  let before;
+  let whileHidden;
+  let failure = null;
+  try {
+    await page.bringToFront();
+    await configure(page, settings);
+    await log.evaluate((lines) => { lines.length = 0; });
+    await page.click("#start-game");
+    const turn = await waitForHumanTurn(page, settings.seat, 0);
+    assert(!turn.ended);
+    before = await page.evaluate(readScreen);
+    assert((await log.jsonValue()).some(({ line }) => line.startsWith("→ go ponder ")), "先読みが始まりませんでした。");
+    await other.bringToFront();
+    assert(await page.evaluate(() => document.hidden), "対局のタブが背面になりませんでした。");
+    hiddenAt = performance.now();
+    await delay(options.mainSeconds * 1_000 + 250);
+    whileHidden = await page.evaluate(readScreen);
+    assert(await page.evaluate(() => document.hidden), "対局のタブが途中で前面に戻りました。");
+    await page.bringToFront();
+    visibleAt = performance.now();
+    assert(await page.evaluate(() => !document.hidden), "対局のタブが前面に戻りませんでした。");
+    await waitFor(page, () => document.querySelector("#game-termination:not([hidden])") !== null);
+    await waitForDrain(log);
+  } catch (error) {
+    failure = error.message;
+  } finally {
+    await other.close();
+  }
+  const after = await page.evaluate(readScreen);
+  const trace = await log.jsonValue();
+  const barrier = readBarrier(trace);
+  const lateBestmoves = barrier === null ? [] : trace.slice(barrier.gameover + 1)
+    .filter(({ line }) => line.startsWith("← bestmove "));
+  const errors = collectErrors(after, trace, pageErrors);
+  const pass = failure === null && noErrors(errors) && barrier !== null &&
+    after.result === winLabel(opposite(settings.seat)) && after.reason === timeoutLabel(settings.seat) &&
+    after.clocks[settings.seat] === "00:00 / 秒読み 0" && after.plies === before?.plies &&
+    trace.slice(barrier.ready + 1).every(({ line }) => !line.startsWith("← bestmove "));
+  return {
+    pass, hiddenMs: visibleAt === undefined ? null : Math.round(visibleAt - hiddenAt), before, whileHidden, after, lateBestmoves,
+    humanSeat: settings.seat, ponder: settings.ponder,
+    // An unhit ponder is normally discarded in the engine on gameover; do not
+    // report a GUI discard when no bestmove ever reached the connection log.
+    ponderEnd: barrier === null ? null : lateBestmoves.length === 0 ? "discarded-by-engine" : "drained-by-gui",
+    errors, failure, trace,
+  };
+}
+
+async function run(browser, url, options) {
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const response = await page.goto(url.href, { waitUntil: "domcontentloaded" });
+  assert(response?.ok(), `ビルド済みの対局画面を開けません: ${response?.status()} ${url}`);
+  await waitToStart(page);
+  const log = await observeConnectionLog(page);
+  const userAgent = await page.evaluate(() => navigator.userAgent);
+  const report = { options, userAgent };
+  try {
+    if (options.mode === "background") {
+      return { ...report, ...await verifyBackground(browser, page, log, pageErrors, options) };
+    }
+    if (options.mode === "restart") {
+      const scenarios = [];
+      for (const scenario of ["before-readyok", "search-cancel", "ponder-cancel", "human-timeout"]) {
+        // Each case needs a fresh Worker; its two games share that Worker.
+        if (scenarios.length === 0) {
+          scenarios.push(await verifyRestart(page, log, pageErrors, options, scenario));
+          continue;
+        }
+        const fresh = await browser.newPage();
+        const freshErrors = [];
+        fresh.on("pageerror", (error) => freshErrors.push(error.message));
+        try {
+          await fresh.goto(url.href, { waitUntil: "domcontentloaded" });
+          await waitToStart(fresh);
+          const freshLog = await observeConnectionLog(fresh);
+          try {
+            scenarios.push(await verifyRestart(fresh, freshLog, freshErrors, options, scenario));
+          } finally {
+            await freshLog.dispose();
+          }
+        } finally {
+          await fresh.close();
+        }
+      }
+      return { ...report, pass: scenarios.every(({ pass }) => pass), scenarios };
+    }
+    const games = [];
+    for (let i = 0; i < options.games; i++) {
+      const evaluation = options.mode === "switch" && i === 1 ? (options.evaluation === "nnue" ? "pst" : "nnue") : options.evaluation;
+      const game = await playGame(page, log, pageErrors, { ...options, evaluation }, (options.seed + i) >>> 0);
+      games.push(game);
+      if (game.failure !== null || !noErrors(game.errors) || game.kind === "failed") break;
+    }
+    return {
+      ...report, pass: games.length === options.games && games.every(({ pass }) => pass),
+      completed: games.filter(({ completed }) => completed).length,
+      cutoffs: games.filter(({ kind }) => kind === "cutoff").length,
+      aiTimeouts: games.filter(({ aiTimeout }) => aiTimeout).length,
+      humanTimeouts: games.filter(({ humanTimeout }) => humanTimeout).length,
+      games,
+    };
+  } finally {
+    await log.dispose();
+  }
+}
+
+const options = readOptions();
+const host = "127.0.0.1";
+const server = await preview({ logLevel: "silent", preview: { host, port: 0 } });
+try {
+  const { port } = server.httpServer.address();
+  const url = new URL(server.config.base, `http://${host}:${port}`);
+  const command = options.browser === "chrome" ? "google-chrome-stable" : "firefox";
+  const executablePath = execFileSync("sh", ["-c", 'command -v "$1"', "sh", command], { encoding: "utf8" }).trim();
+  const browser = await puppeteer.launch({
+    browser: options.browser,
+    protocol: options.browser === "firefox" ? "webDriverBiDi" : "cdp",
+    executablePath,
+    headless: options.mode !== "background",
+    defaultViewport: { width: 1_200, height: 1_000 },
+    ignoreDefaultArgs: options.browser === "chrome" && options.mode === "background" ? [
+      "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+    ] : [],
+  });
+  try {
+    const report = await run(browser, url, options);
+    console.log(JSON.stringify(report, null, 2));
+    process.exitCode = report.pass ? 0 : 1;
+  } finally {
+    await browser.close();
+  }
+} finally {
+  await server.close();
+}
