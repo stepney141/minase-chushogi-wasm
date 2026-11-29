@@ -1,0 +1,441 @@
+import { boardPanelTemplate, createBoardPanel } from "../shared/board-panel";
+import {
+  createConnectionLog,
+  logPanelTemplate,
+} from "../shared/connection-log";
+import { queryElement } from "../shared/dom";
+import { createEvalGraph, evalCardTemplate } from "../shared/eval-graph";
+import { describeGame } from "../shared/game-summary";
+import { createHeader, headerTemplate } from "../shared/header";
+import { createKifuPanel, kifuTemplate } from "../shared/kifu-panel";
+import type { PositionDraft } from "../shared/position-editor";
+import { fetchPositionPreview } from "../shared/position-preview";
+import { createSearchInfo, searchInfoTemplate } from "../shared/search-info";
+import { createWorkerSession } from "../shared/worker-session";
+import { INITIAL_START_POSITION } from "../shared/start-position";
+import {
+  createSettingsPanel,
+  settingsFieldsTemplate,
+} from "../shared/settings-panel";
+import { createStatusCard, statusCardTemplate } from "../shared/status-card";
+import {
+  appendKifuEntry,
+  applyEngineInputs,
+  createConnectionLogs,
+  createDefaultGameSettings,
+  createKifuFromStartPosition,
+  createSearchInfoBySeat,
+  declaredSettingsDefaults,
+  formatGameCopyText,
+  getDisplayedBoardSfen,
+  getDisplayedLastMove,
+  isViewingLivePosition,
+  rememberEngineInputs,
+  updateSearchInfo,
+  viewRecordedSearches,
+} from "../shared/state";
+import { createBoardInput } from "./board-input";
+import type { BoardInput } from "./board-input";
+import type { ConnectionLogView } from "../shared/connection-log";
+import type { EngineAssignment, EngineEntry } from "../shared/engines";
+import type { GameSnapshot } from "../shared/game";
+import type { SearchInfoView } from "../shared/search-info";
+import type { WorkerSession } from "../shared/worker-session";
+import type { SettingsPanel } from "../shared/settings-panel";
+import type { EngineInputs } from "../shared/state";
+import type {
+  GameSettings,
+  KifuState,
+  SearchInfoBySeat,
+  Seat,
+} from "../shared/types";
+
+export function mountHumanVsAiPage(
+  root: HTMLDivElement,
+  engines: readonly EngineEntry[],
+  initialRules: string,
+): void {
+  const availableEngineNames = engines.map((engine) => engine.name);
+  const firstEngineName = availableEngineNames[0];
+  if (firstEngineName === undefined) {
+    throw new Error("人間対AIにはUSIエンジンが必要です。");
+  }
+  let engineName = firstEngineName;
+  let humanSeat: Seat = "black";
+  let engineSeat = opposite(humanSeat);
+  let assignment: EngineAssignment = { [engineSeat]: engineName };
+  let inputs: EngineInputs = {};
+  let startDraft: PositionDraft = {
+    startPosition: INITIAL_START_POSITION,
+    boardSfen: INITIAL_START_POSITION.baseSfen,
+    boards: [],
+  };
+  let settings: GameSettings = createDefaultGameSettings(initialRules, engineSeat);
+  let searchInfo: SearchInfoBySeat = createSearchInfoBySeat();
+  let kifu = createKifuFromStartPosition(startDraft.startPosition, startDraft.boards);
+  let isGameKifu = false;
+  let gameSnapshot: GameSnapshot | undefined;
+  let declaredSettingsInitialized = false;
+  let engineNames = namesForSeats(humanSeat);
+  let sessionVersion = 0;
+  let session: WorkerSession | undefined;
+  let settingsPanel: SettingsPanel;
+  let searchInfoView: SearchInfoView;
+  let connectionLog: ConnectionLogView;
+  let boardInput: BoardInput;
+
+  root.innerHTML = `
+  <main class="app-shell">
+    ${headerTemplate()}
+    <div id="settings-slot"></div>
+    <div class="workspace">
+      ${boardPanelTemplate()}
+      <aside class="side-column" aria-label="対局情報">
+        ${statusCardTemplate()}
+        <div id="search-slot"></div>
+        ${kifuTemplate()}
+      </aside>
+    </div>
+    ${evalCardTemplate()}
+    <div id="log-slot"></div>
+  </main>
+`;
+
+  const header = createHeader(root);
+  const statusCard = createStatusCard(root);
+  const settingsSlot = queryElement<HTMLDivElement>("#settings-slot", root);
+  const searchSlot = queryElement<HTMLDivElement>("#search-slot", root);
+  const logSlot = queryElement<HTMLDivElement>("#log-slot", root);
+  const boardPanel = createBoardPanel(
+    root,
+    getDisplayedBoardSfen(kifu),
+    humanSeat,
+    {
+      onMove(orig, dest, promote): void {
+        boardInput.onMove(orig, dest, promote);
+      },
+      onSelect(key): void {
+        boardInput.onSelect(key);
+      },
+      onUnselect(key): void {
+        boardInput.onUnselect(key);
+      },
+      movePromotionDialog(orig, dest): boolean {
+        return boardInput.movePromotionDialog(orig, dest);
+      },
+      forceMovePromotion(orig, dest): boolean {
+        return boardInput.forceMovePromotion(orig, dest);
+      },
+    },
+  );
+
+  function navigateTo(nextKifu: KifuState): void {
+    kifu = nextKifu;
+    boardPanel.setPosition(
+      getDisplayedBoardSfen(kifu),
+      getDisplayedLastMove(kifu),
+    );
+    renderKifu();
+    renderSearch();
+  }
+
+  const kifuPanel = createKifuPanel(root, () => kifu, navigateTo);
+  const evalGraph = createEvalGraph(root, () => kifu, navigateTo);
+
+  boardPanel.bindBoardControls();
+  kifuPanel.bindKifuControls();
+  evalGraph.bindEvalGraphControls();
+  statusCard.bindCopyButton(() =>
+    formatGameCopyText({
+      ruleSet: settings.ruleSet,
+      startPosition: settings.startPosition,
+      engineNames,
+      summary: describeGame(gameSnapshot),
+      moves: gameSnapshot?.moves ?? [],
+    }),
+  );
+
+  boardInput = makeBoardInput();
+  mountSeatDependentViews();
+  openSession();
+  renderAll();
+  setInterval(renderClocks, 100);
+
+  function makeBoardInput(): BoardInput {
+    return createBoardInput({
+      boardView: boardPanel.boardView,
+      humanSeat,
+      submit(usi): void {
+        requireSession().controller.submitHumanMove(usi);
+      },
+      currentBoard(): { sfen: string; lastMove?: string } {
+        return {
+          sfen: getDisplayedBoardSfen(kifu),
+          lastMove: getDisplayedLastMove(kifu),
+        };
+      },
+    });
+  }
+
+  function mountSeatDependentViews(): void {
+    const mode = {
+      humanSeat,
+      engineNames: availableEngineNames,
+      assignment,
+    };
+    settingsSlot.innerHTML = settingsFieldsTemplate(mode);
+    settingsPanel = createSettingsPanel(settingsSlot, mode);
+    settingsPanel.bindEngineSelects((_seat, name) => changeEngine(name));
+    settingsPanel.setStartPosition(startDraft.startPosition);
+    settingsPanel.bindStartPositionEditor(editStartPosition);
+    settingsPanel.bindSettingsForm(() => startDraft.startPosition, (nextSettings) => {
+      const previousSettings = settings;
+      settings = nextSettings;
+      try {
+        requireSession().controller.startGame(settings, startDraft.boardSfen.split(" ", 2).join(" "));
+        settingsPanel.setStatus("対局を開始しました。", false);
+      } catch (error: unknown) {
+        settings = previousSettings;
+        const message = error instanceof Error ? error.message : String(error);
+        settingsPanel.setStatus(`対局を開始できません: ${message}`, true);
+      }
+    });
+    settingsPanel.bindGameControls(() => requireSession().controller.cancel());
+    settingsPanel.bindHumanControls({
+      resign: () => requireSession().controller.resign(),
+      changeHumanSeat: (seat) => changeHumanSeat(seat),
+    });
+
+    const engineSeats = [engineSeat];
+    searchSlot.innerHTML = searchInfoTemplate(engineSeats);
+    searchInfoView = createSearchInfo(searchSlot, engineSeats);
+    logSlot.innerHTML = logPanelTemplate(engineSeats);
+    connectionLog = createConnectionLog(logSlot, engineSeats);
+    connectionLog.render(createConnectionLogs());
+  }
+
+  function editStartPosition(rules: string): void {
+    boardPanel.editPosition({
+      initial: startDraft,
+      rules,
+      preview: fetchPositionPreview,
+      finish(result): void {
+        if (result !== undefined) {
+          startDraft = result;
+          settingsPanel.setStartPosition(startDraft.startPosition);
+          resetKifu(false);
+          renderKifu(true);
+          renderSearch();
+        } else {
+          boardPanel.render(kifu);
+        }
+        settingsPanel.setEditingPosition(false);
+      },
+    });
+    boardPanel.render(kifu);
+    settingsPanel.setEditingPosition(true);
+  }
+
+  function openSession(): void {
+    const engine = engines.find(({ name }) => name === engineName);
+    if (engine === undefined) throw new Error(`評価関数が見つかりません: ${engineName}`);
+    const version = ++sessionVersion;
+    session = createWorkerSession(
+      engineSeat,
+      engine.evaluation,
+      initialRules,
+      {
+        changed(snapshot): void {
+          if (version === sessionVersion) {
+            applyGameSnapshot(snapshot);
+          }
+        },
+        searchInfo(seat, update): void {
+          if (version !== sessionVersion) {
+            return;
+          }
+          searchInfo = updateSearchInfo(searchInfo, seat, update);
+          if (isViewingLivePosition(kifu)) renderSearch();
+        },
+        connectionLogsChanged(logs): void {
+          if (version === sessionVersion) {
+            connectionLog.render(logs);
+          }
+        },
+        connectionStateChanged(text, error): void {
+          if (version === sessionVersion) {
+            header.render(text, error);
+          }
+        },
+      },
+      Date.now,
+    );
+  }
+
+  function changeHumanSeat(nextHumanSeat: Seat): void {
+    if (nextHumanSeat === humanSeat) {
+      return;
+    }
+
+    resetSession(nextHumanSeat, engineName);
+  }
+
+  function changeEngine(nextEngineName: string): void {
+    if (nextEngineName === engineName) {
+      return;
+    }
+    resetSession(humanSeat, nextEngineName);
+  }
+
+  function resetSession(nextHumanSeat: Seat, nextEngineName: string): void {
+    if (declaredSettingsInitialized) {
+      inputs = rememberEngineInputs(
+        inputs, assignment, settingsPanel.readSeatInputs(), [engineSeat],
+      );
+    }
+    sessionVersion += 1;
+    session?.close();
+    session = undefined;
+    boardInput.endTurn();
+    if (humanSeat !== nextHumanSeat) boardPanel.setOrientation(nextHumanSeat);
+
+    humanSeat = nextHumanSeat;
+    engineName = nextEngineName;
+    engineSeat = opposite(humanSeat);
+    assignment = { [engineSeat]: engineName };
+    settings = createDefaultGameSettings(initialRules, engineSeat);
+    searchInfo = createSearchInfoBySeat();
+    gameSnapshot = undefined;
+    declaredSettingsInitialized = false;
+    engineNames = namesForSeats(humanSeat);
+    resetKifu(false);
+    boardInput = makeBoardInput();
+    mountSeatDependentViews();
+    openSession();
+    renderAll(true);
+  }
+
+  function applyGameSnapshot(snapshot: GameSnapshot): void {
+    const starting = snapshot.phase === "starting" && gameSnapshot?.phase !== "starting";
+    if (starting) {
+      resetKifu(true);
+      searchInfo = createSearchInfoBySeat();
+    }
+    gameSnapshot = snapshot;
+    engineNames = {
+      black:
+        humanSeat === "black"
+          ? "あなた"
+          : snapshot.engines[engineSeat].name ?? "未取得",
+      white:
+        humanSeat === "white"
+          ? "あなた"
+          : snapshot.engines[engineSeat].name ?? "未取得",
+    };
+    initializeDeclaredSettings(snapshot);
+
+    if (isGameKifu) updateGameKifu(snapshot);
+    renderClocks();
+    renderAll(starting);
+  }
+
+  function updateGameKifu(snapshot: GameSnapshot): void {
+    for (
+      let index = kifu.entries.length - kifu.loadedPlyCount;
+      index < snapshot.boardSnapshots.length;
+      index += 1
+    ) {
+      const move = snapshot.moves[index];
+      const board = snapshot.boardSnapshots[index];
+      if (move === undefined || board === undefined) {
+        throw new Error(`棋譜${kifu.loadedPlyCount + index + 1}手目の盤面スナップショットがありません。`);
+      }
+      kifu = appendKifuEntry(kifu, move, board);
+    }
+    if (
+      isViewingLivePosition(kifu) &&
+      snapshot.currentBoard !== undefined &&
+      (snapshot.phase === "playing" || snapshot.boardSnapshots.length > 0) &&
+      snapshot.boardSnapshots.length === snapshot.moves.length
+    ) {
+      boardPanel.setPosition(snapshot.currentBoard, getDisplayedLastMove(kifu));
+    }
+  }
+
+  function initializeDeclaredSettings(snapshot: GameSnapshot): void {
+    if (snapshot.phase !== "ready" || declaredSettingsInitialized) {
+      return;
+    }
+    settings = applyEngineInputs(
+      declaredSettingsDefaults(snapshot.engines[engineSeat], engineSeat), assignment, inputs,
+    );
+    settingsPanel.initializeDeclaredSettings(settings);
+    declaredSettingsInitialized = true;
+  }
+
+  function renderSearch(): void {
+    searchInfoView.render(
+      searchInfo,
+      viewRecordedSearches(isGameKifu ? gameSnapshot?.searches ?? [] : [], kifu),
+    );
+  }
+
+  function renderAll(resetScroll = false): void {
+    settingsPanel.render(settings, gameSnapshot);
+    statusCard.render({ engineNames, snapshot: gameSnapshot });
+    if (isViewingLivePosition(kifu)) renderSearch();
+    renderKifu(resetScroll);
+  }
+
+  function renderClocks(): void {
+    const clock = gameSnapshot?.clock;
+    if (clock === undefined) {
+      statusCard.renderClocks(undefined, Date.now());
+      return;
+    }
+    statusCard.renderClocks(clock, Date.now());
+  }
+
+  function syncBoardInput(): void {
+    const legalMoves = gameSnapshot?.legalMoves;
+    if (isGameKifu && legalMoves !== undefined && isViewingLivePosition(kifu)) {
+      boardInput.beginTurn(legalMoves);
+    } else {
+      boardInput.endTurn();
+    }
+  }
+
+  function resetKifu(forGame: boolean): void {
+    kifu = createKifuFromStartPosition(startDraft.startPosition, startDraft.boards);
+    isGameKifu = forGame;
+    boardPanel.setPosition(getDisplayedBoardSfen(kifu), getDisplayedLastMove(kifu));
+  }
+
+  function renderKifu(resetScroll = false): void {
+    const loadedMoves = startDraft.startPosition.moves;
+    const moves = isGameKifu && gameSnapshot !== undefined
+      ? [...loadedMoves, ...gameSnapshot.moves]
+      : loadedMoves;
+    boardPanel.render(kifu);
+    kifuPanel.render(kifu, moves, resetScroll);
+    evalGraph.render(isGameKifu ? gameSnapshot?.evals ?? [] : [], kifu);
+    syncBoardInput();
+  }
+
+  function requireSession(): WorkerSession {
+    if (session === undefined) {
+      throw new Error("エンジンのセッションがありません。");
+    }
+    return session;
+  }
+}
+
+function namesForSeats(humanSeat: Seat): Readonly<Record<Seat, string>> {
+  return humanSeat === "black"
+    ? { black: "あなた", white: "未取得" }
+    : { black: "未取得", white: "あなた" };
+}
+
+function opposite(seat: Seat): Seat {
+  return seat === "black" ? "white" : "black";
+}

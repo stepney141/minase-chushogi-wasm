@@ -1,0 +1,897 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { INITIAL_BOARD_SFEN, createBoardView } from "../shared/board";
+import type { Evaluation } from "../../crates/engine/web/protocol";
+import { fetchEngines } from "../shared/engines";
+import type { EvalGraph } from "../shared/eval-graph";
+import type { GameController } from "../shared/game";
+import { fetchPositionPreview } from "../shared/position-preview";
+import type { Seat } from "../shared/types";
+import type { WorkerSessionHandlers } from "../shared/worker-session";
+import { mountHumanVsAiPage } from "./page";
+
+const sessions = vi.hoisted(() => [] as {
+  seat: Seat;
+  evaluation: Evaluation;
+  initialRules: string;
+  controller: GameController;
+  handlers: WorkerSessionHandlers;
+  sent: { seat: Seat; line: string }[];
+  close: ReturnType<typeof vi.fn>;
+}[]);
+
+const boardView = vi.hoisted(() => ({
+  setPosition: vi.fn(), setInput: vi.fn(), toggleOrientation: vi.fn(), destroy: vi.fn(),
+}));
+const renderGraph = vi.hoisted(() => vi.fn<EvalGraph["render"]>());
+
+vi.mock("../shared/board", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../shared/board")>();
+  return {
+    ...original,
+    createBoardView: vi.fn<typeof createBoardView>(() => boardView),
+  };
+});
+
+vi.mock("../shared/eval-graph", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../shared/eval-graph")>();
+  return {
+    ...original,
+    createEvalGraph: () => ({ render: renderGraph, bindEvalGraphControls: vi.fn() }),
+  };
+});
+
+vi.mock("../shared/position-preview", () => ({ fetchPositionPreview: vi.fn() }));
+
+vi.mock("../shared/worker-session", async () => {
+  const { GameController } = await import("../shared/game");
+  return {
+    createWorkerSession(
+      seat: Seat,
+      evaluation: Evaluation,
+      initialRules: string,
+      handlers: WorkerSessionHandlers,
+      now: () => number,
+    ) {
+      const sent: { seat: Seat; line: string }[] = [];
+      const controller = new GameController({
+        send: (seat, line) => sent.push({ seat, line }),
+        changed: handlers.changed,
+        searchInfo: handlers.searchInfo,
+        diagnostic: vi.fn(),
+      }, seat, now);
+      const session = { seat, evaluation, initialRules, controller, handlers, sent, close: vi.fn() };
+      sessions.push(session);
+      return session;
+    },
+  };
+});
+
+function element<T extends Element>(selector: string): T {
+  const found = document.querySelector<T>(selector);
+  if (found === null) throw new Error(`Missing element: ${selector}`);
+  return found;
+}
+
+function declare(controller: GameController, seat: Seat, rules: string): void {
+  controller.engineStarted(seat, 32, 1, rules);
+  controller.receive(seat, "id name Test Minase");
+  controller.receive(seat, "option name RuleSet type string default <empty>");
+  controller.receive(seat, "usiok");
+}
+
+const ENGINES = await fetchEngines();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sessions.length = 0;
+  vi.clearAllMocks();
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountHumanVsAiPage(root, ENGINES, RULES);
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+it("mounts human controls, selects the Federation rules, and sends the chosen preset to Minase", () => {
+  const session = sessions[0]!;
+  expect(element<HTMLInputElement>('input[name="human-seat"][value="black"]').checked).toBe(true);
+  expect(element<HTMLButtonElement>("#resign-game").disabled).toBe(true);
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(true);
+
+  expect(session.initialRules).toBe(RULES);
+  declare(session.controller, "white", session.initialRules);
+  expect(element<HTMLSelectElement>("#rule-preset").value).toBe("federation");
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(false);
+  const preset = element<HTMLSelectElement>("#rule-preset");
+  preset.value = "lishogi";
+  preset.dispatchEvent(new Event("change", { bubbles: true }));
+  const startGame = vi.spyOn(session.controller, "startGame");
+  boardView.setPosition.mockClear();
+  element<HTMLButtonElement>("#start-game").click();
+
+  expect(session.sent).toContainEqual({
+    seat: "white", line: "setoption name RuleSet value L1,L2,P0,P3,R1,E1,E3",
+  });
+  expect(session.sent.every(({ seat }) => seat === "white")).toBe(true);
+  expect(session.controller.snapshot.phase).toBe("starting");
+  expect(startGame).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    startPosition: { baseSfen: INITIAL_BOARD_SFEN, moves: [] },
+  }), INITIAL_BOARD_SFEN.split(" ", 2).join(" "));
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(INITIAL_BOARD_SFEN, undefined);
+  expect(preset.matches(":disabled")).toBe(true);
+});
+
+it("leaves the rules unselected and blocks play for an unknown initial rule set", () => {
+  declare(sessions[0]!.controller, "white", "engine-default");
+  expect(element<HTMLSelectElement>("#rule-preset").value).toBe("");
+  expect(element("#rule-set-error").textContent).toContain("不正な規則コード");
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(true);
+});
+
+it("opens a Worker for the other AI seat with the app's initial rules", () => {
+  const previous = sessions[0]!;
+  declare(previous.controller, "white", previous.initialRules);
+  element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  expect(previous.close).toHaveBeenCalledOnce();
+  expect(sessions).toHaveLength(2);
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(true);
+  const current = sessions[1]!;
+  expect(current).toMatchObject({ seat: "black", initialRules: RULES });
+  declare(current.controller, "black", current.initialRules);
+  expect(element<HTMLSelectElement>("#rule-preset").value).toBe("federation");
+  element<HTMLButtonElement>("#start-game").click();
+  expect(current.sent).toContainEqual({
+    seat: "black", line: `setoption name RuleSet value ${RULES}`,
+  });
+  expect(current.sent.every(({ seat }) => seat === "black")).toBe(true);
+});
+
+it("locks seat selection during a game and restores it after human resignation", () => {
+  const session = sessions[0]!;
+  const radios = Array.from(document.querySelectorAll<HTMLInputElement>(
+    'input[name="human-seat"]',
+  ));
+  const resign = element<HTMLButtonElement>("#resign-game");
+  const engineSelect = element<HTMLSelectElement>("#white-engine");
+  expect(radios).toHaveLength(2);
+  expect(radios.every((radio) => !radio.disabled)).toBe(true);
+
+  declare(session.controller, "white", "L0,P0,R1,E0");
+  element<HTMLButtonElement>("#start-game").click();
+  expect(session.controller.snapshot.phase).toBe("starting");
+  expect(radios.every((radio) => radio.disabled)).toBe(true);
+  expect(engineSelect.disabled).toBe(true);
+  expect(resign.disabled).toBe(true);
+  expect(element<HTMLButtonElement>("#stop-game").disabled).toBe(false);
+
+  session.controller.receive("white", "readyok");
+  session.controller.receive(
+    "white",
+    `state rules L0,P0,R1,E0 board ${INITIAL_BOARD_SFEN.split(" ")[0]} b status ongoing`,
+  );
+  session.controller.receive(
+    "white",
+    `state rules L0,P0,R1,E0 board ${INITIAL_BOARD_SFEN.split(" ")[0]} b status ongoing`,
+  );
+  session.controller.receive("white", "moves 6i6h 7i7h");
+  expect(session.controller.snapshot.phase).toBe("playing");
+  expect(radios.every((radio) => radio.disabled)).toBe(true);
+  expect(engineSelect.disabled).toBe(true);
+  expect(resign.disabled).toBe(false);
+
+  resign.click();
+  expect(session.controller.snapshot.phase).toBe("finished");
+  expect(session.controller.snapshot.outcome).toEqual({
+    kind: "win", winner: "white", reason: "先手の投了",
+  });
+  expect(resign.disabled).toBe(true);
+  expect(radios.every((radio) => !radio.disabled)).toBe(true);
+  expect(element<HTMLButtonElement>("#stop-game").disabled).toBe(true);
+  expect(engineSelect.disabled).toBe(false);
+});
+
+const RULES = "L0,P0,R1,E0";
+const PAST_POSITION_NOTICE = "過去局面を閲覧中です。棋譜の『現在局面』で戻れます。";
+
+function state(side: "b" | "w", status = "ongoing", board = INITIAL_BOARD_SFEN.split(" ")[0]): string {
+  return `state rules ${RULES} board ${board} ${side} status ${status}`;
+}
+
+function expectActivity(activeSeat?: Seat, activity?: string): void {
+  for (const seat of ["black", "white"] as const) {
+    expect(element(`#${seat}-activity`).textContent).toBe(
+      seat === activeSeat ? `手番 · ${activity}` : "",
+    );
+    expect(element(`#${seat}-seat`).classList.contains("active")).toBe(seat === activeSeat);
+  }
+}
+
+function expectTermination(heading: string, result: string, reason: string): void {
+  expect(element("#status-heading").textContent).toBe(heading);
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(false);
+  expect(element("#game-result").textContent).toBe(result);
+  expect(element("#termination-reason").textContent).toBe(reason);
+  expectActivity();
+}
+
+function startHumanGame(humanSeat: Seat = "black", clock = false): GameController {
+  if (humanSeat === "white") {
+    element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  }
+  const controller = sessions.at(-1)!.controller;
+  const engineSeat = humanSeat === "black" ? "white" : "black";
+  declare(controller, engineSeat, RULES);
+  if (clock) element<HTMLInputElement>('input[name="timeMode"][value="clock"]').click();
+  element<HTMLButtonElement>("#start-game").click();
+  controller.receive(engineSeat, "readyok");
+  controller.receive(engineSeat, state("b"));
+  return controller;
+}
+
+function reachWhiteHumanTurn(): GameController {
+  const controller = startHumanGame("white");
+  controller.receive("black", state("b"));
+  controller.receive("black", "moves 6i6h");
+  controller.receive("black", "info depth 4 score cp 31 nodes 120 nps 600 pv 6i6h 6d6e");
+  controller.receive("black", "bestmove 6i6h");
+  controller.receive("black", state("w"));
+  controller.receive("black", "moves 6d6e");
+  return controller;
+}
+
+function expectFirstEngineSearch(viewedPly: number): void {
+  expect(element("#search-kicker").textContent).toBe(`${viewedPly}手目の局面`);
+  expect(element<HTMLElement>("#black-search-source").hidden).toBe(false);
+  expect(element("#black-search-source").textContent).toBe("1手目の探索");
+  expect([...document.querySelectorAll("#black-search dd")].map((node) => node.textContent))
+    .toEqual(["4", "cp 31", "120", "600"]);
+  expect(element("#black-search p").textContent).toBe("pv 6i6h 6d6e");
+  expect(document.querySelector("#white-search")).toBeNull();
+}
+
+it("shows the engine move's search and carries it into the following confirmed human move", () => {
+  const controller = reachWhiteHumanTurn();
+  kifuRows()[0]!.click();
+  expectFirstEngineSearch(1);
+  element<HTMLButtonElement>("#live-position").click();
+
+  controller.submitHumanMove("6d6e");
+  const unconfirmed = kifuRows()[1]!;
+  expect(unconfirmed.disabled).toBe(true);
+  unconfirmed.click();
+  expect(element("#search-kicker").textContent).toBe("最新値");
+
+  controller.receive("black", state("b"));
+  controller.receive("black", "moves 7i7h");
+  const confirmed = kifuRows()[1]!;
+  expect(confirmed.disabled).toBe(false);
+  confirmed.click();
+  expectFirstEngineSearch(2);
+
+  const summary = element("#black-search dl");
+  const pv = element("#black-search p");
+  controller.receive("black", "info depth 7 score cp 70 pv 7i7h");
+  expect(element("#black-search dl")).toBe(summary);
+  expect(element("#black-search p")).toBe(pv);
+  controller.receive("black", "bestmove 7i7h");
+  controller.receive("black", state("w"));
+  expect(element("#black-search dl")).toBe(summary);
+  expect(element("#black-search p")).toBe(pv);
+  expectFirstEngineSearch(2);
+
+  element<HTMLButtonElement>("#live-position").click();
+  expect(element("#search-kicker").textContent).toBe("最新値");
+  expect(element<HTMLElement>("#black-search-source").hidden).toBe(true);
+  expect(element("#black-search-source").textContent).toBe("");
+  expect(element("#black-search dl").textContent).toContain("scorecp 70");
+  expect(element("#black-search p").textContent).toBe("pv 7i7h");
+});
+
+it("clears live search values when switching sides from a historical position", () => {
+  const controller = reachWhiteHumanTurn();
+  controller.resign();
+  kifuRows()[0]!.click();
+  expectFirstEngineSearch(1);
+
+  element<HTMLInputElement>('input[name="human-seat"][value="black"]').click();
+
+  expect(element("#search-kicker").textContent).toBe("最新値");
+  expect(document.querySelector("#black-search")).toBeNull();
+  expect(element<HTMLElement>("#white-search-source").hidden).toBe(true);
+  expect(element("#white-search-source").textContent).toBe("");
+  expect([...document.querySelectorAll("#white-search dd")].map((node) => node.textContent))
+    .toEqual(["—", "—", "—", "—"]);
+  expect(element("#white-search p").textContent).toBe("pv —");
+});
+
+it("keeps a submitted human move on the board until its position is confirmed", () => {
+  const controller = startHumanGame();
+  controller.receive("white", state("b"));
+  controller.receive("white", "moves 6i6h");
+  boardView.setPosition.mockClear();
+
+  controller.submitHumanMove("6i6h");
+
+  expect(controller.snapshot.moves).toEqual(["6i6h"]);
+  expect(controller.snapshot.boardSnapshots).toHaveLength(0);
+  expect(boardView.setPosition).not.toHaveBeenCalled();
+
+  controller.receive("white", state("w"));
+
+  expect(controller.snapshot.boardSnapshots).toHaveLength(1);
+  expect(boardView.setPosition).toHaveBeenCalledExactlyOnceWith(
+    `${INITIAL_BOARD_SFEN.split(" ")[0]} w`,
+    "6i6h",
+  );
+});
+
+it.each(["cancel", "resign", "engineFailed"] as const)(
+  "keeps an unconfirmed human move on the board after %s",
+  (termination) => {
+    const controller = startHumanGame();
+    controller.receive("white", state("b"));
+    controller.receive("white", "moves 6i6h");
+    controller.submitHumanMove("6i6h");
+    boardView.setPosition.mockClear();
+
+    if (termination === "engineFailed") controller.engineFailed("エンジンが終了しました。");
+    else controller[termination]();
+
+    expect(controller.snapshot.moves).toEqual(["6i6h"]);
+    expect(controller.snapshot.boardSnapshots).toHaveLength(0);
+    expect(controller.snapshot.terminationReason).toBeDefined();
+    expect(boardView.setPosition).not.toHaveBeenCalled();
+    expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  },
+);
+
+it.each(["black", "white"] as const)("shows each phase and the active seat when the human is %s", (humanSeat) => {
+  if (humanSeat === "white") {
+    element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  }
+  const controller = sessions.at(-1)!.controller;
+  const engineSeat = humanSeat === "black" ? "white" : "black";
+  expect(element("#status-heading").textContent).toBe("対局前");
+  expectActivity();
+  controller.engineStarted(engineSeat, 32, 1, RULES);
+  expect(element("#status-heading").textContent).toBe("エンジン接続中");
+  expectActivity();
+  controller.receive(engineSeat, "id name Test Minase");
+  controller.receive(engineSeat, "option name RuleSet type string default <empty>");
+  controller.receive(engineSeat, "usiok");
+  expect(element("#status-heading").textContent).toBe("開始可能");
+  expect(element(`#${humanSeat}-engine-name`).textContent).toBe("あなた");
+  expect(element(`#${engineSeat}-engine-name`).textContent).toBe("Test Minase");
+  expectActivity();
+  element<HTMLButtonElement>("#start-game").click();
+  expect(element("#status-heading").textContent).toBe("対局準備中");
+  expectActivity();
+  controller.receive(engineSeat, "readyok");
+  boardView.setPosition.mockClear();
+  controller.receive(engineSeat, state("b"));
+  expect(element("#status-heading").textContent).toBe("対局中");
+  expectActivity("black", "局面確認中");
+  expect(boardView.setPosition).not.toHaveBeenCalled();
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
+  controller.receive(engineSeat, state("b"));
+  expectActivity("black", "局面確認中");
+  controller.receive(engineSeat, "moves 6i6h");
+  expectActivity("black", humanSeat === "black" ? "入力待ち" : "思考中");
+  expect(element("#black-clock").textContent).toBe("");
+  expect(element("#white-clock").textContent).toBe("");
+  if (humanSeat === "black") controller.submitHumanMove("6i6h");
+  else controller.receive(engineSeat, "bestmove 6i6h");
+  expectActivity("white", "局面確認中");
+  controller.receive(engineSeat, state("w"));
+  controller.receive(engineSeat, "moves 6d6e");
+  expectActivity("white", humanSeat === "white" ? "入力待ち" : "思考中");
+});
+
+it.each([
+  ["win black mate", "先手勝ち", "mate"],
+  ["win white royal-capture", "後手勝ち", "royal-capture"],
+  ["draw repetition", "引き分け", "repetition"],
+])("shows termination from %s and clears it on the next game", (status, result, reason) => {
+  const controller = startHumanGame();
+  controller.receive("white", state("b", status));
+  expectTermination("対局終了", result, reason);
+  controller.receive("white", "bestmove 6i6h");
+  controller.receive("white", "readyok");
+  expectTermination("対局終了", result, reason);
+  element<HTMLButtonElement>("#start-game").click();
+  expect(element("#status-heading").textContent).toBe("対局準備中");
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
+  expectActivity();
+});
+
+it("shows cancellation and clears it on the next game", () => {
+  startHumanGame();
+  element<HTMLButtonElement>("#stop-game").click();
+  expectTermination("中止", "中止", "利用者による中止");
+  element<HTMLButtonElement>("#start-game").click();
+  expect(element("#status-heading").textContent).toBe("対局準備中");
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
+  expectActivity();
+});
+
+it("shows a Worker error in the header and displays the reason play stopped", () => {
+  const controller = startHumanGame();
+  sessions.at(-1)!.handlers.connectionStateChanged("Worker の実行に失敗しました。", true);
+  expect(element("#connection-state").textContent).toBe("Worker の実行に失敗しました。");
+  expect(element("#connection-state").classList.contains("error")).toBe(true);
+  expect(element("#status-heading").textContent).toBe("対局中");
+  expectActivity("black", "局面確認中");
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
+  controller.engineFailed("エンジンが終了しました。");
+  expectTermination("異常停止", "異常停止", "エンジンが終了しました。");
+});
+
+it("keeps the live turn on the card and disables human input while browsing, including after termination", () => {
+  const controller = startHumanGame("white");
+  controller.receive("black", state("b"));
+  controller.receive("black", "moves 6i6h");
+  controller.receive("black", "bestmove 6i6h");
+  controller.receive("black", state("w"));
+  controller.receive("black", "moves 6d6e");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(expect.objectContaining({ color: "white" }));
+  element<HTMLButtonElement>("#previous-position").click();
+  expect(element("#position-label").textContent).toBe(PAST_POSITION_NOTICE);
+  expect(element("#position-ply").textContent).toBe("0手目");
+  expect(element("#status-heading").textContent).toBe("対局中");
+  expectActivity("white", "入力待ち");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  const live = element<HTMLButtonElement>("#live-position");
+  expect(live.textContent).toBe("現在局面");
+  live.click();
+  expect(element("#position-label").textContent).toBe("現在局面");
+  expect(element("#position-ply").textContent).toBe("1手目");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(expect.objectContaining({ color: "white" }));
+  controller.resign();
+  element<HTMLButtonElement>("#previous-position").click();
+  expect(element("#position-label").textContent).toBe(PAST_POSITION_NOTICE);
+  expectTermination("対局終了", "先手勝ち", "後手の投了");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+});
+
+it("renders an idle controller snapshot as before the game", () => {
+  const session = sessions[0]!;
+  session.handlers.changed(session.controller.snapshot);
+  expect(element("#status-heading").textContent).toBe("対局前");
+  expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
+  expectActivity();
+});
+
+it("highlights position checks independently of the running clock", () => {
+  const controller = startHumanGame("black", true);
+  expectActivity("black", "局面確認中");
+  expect(element("#black-clock").classList.contains("running")).toBe(false);
+  controller.receive("white", state("b"));
+  controller.receive("white", "moves 6i6h");
+  expectActivity("black", "入力待ち");
+  expect(element("#black-clock").classList.contains("running")).toBe(true);
+  const before = element("#black-clock").textContent;
+  vi.advanceTimersByTime(1_000);
+  expect(element("#black-clock").textContent).not.toBe(before);
+  controller.submitHumanMove("6i6h");
+  expectActivity("white", "局面確認中");
+  expect(element("#black-clock").classList.contains("running")).toBe(false);
+  expect(element("#white-clock").classList.contains("running")).toBe(false);
+});
+
+it("copies the live heading and then the same termination shown on the card", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const controller = startHumanGame();
+  element<HTMLButtonElement>("#copy-game").click();
+  await Promise.resolve();
+  expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("結果: 対局中\n終局理由: 未確定"));
+  controller.receive("white", state("b", "draw repetition"));
+  element<HTMLButtonElement>("#copy-game").click();
+  await Promise.resolve();
+  expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("結果: 引き分け\n終局理由: repetition"));
+  expect(element("#copy-status").textContent).toBe("対局情報をクリップボードへコピーしました。");
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+
+function selectEngine(name: string): void {
+  const select = element<HTMLSelectElement>(".engine-select");
+  select.value = name;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function declareResources(controller: GameController, seat: Seat): void {
+  controller.engineStarted(seat, 32, 1, RULES);
+  controller.receive(seat, "id name Test Minase");
+  controller.receive(seat, "option name RuleSet type string default <empty>");
+  controller.receive(seat, "option name USI_Hash type spin default 16 min 1 max 32");
+  controller.receive(seat, "option name MultiPV type spin default 1 min 1 max 35856");
+  controller.receive(seat, "usiok");
+}
+
+function setInputs(seat: Seat, movetime: number, hash: number, multiPv: number): void {
+  element<HTMLInputElement>(`#${seat}-movetime`).value = String(movetime);
+  element<HTMLInputElement>(`#${seat}-usi-hash`).value = String(hash);
+  element<HTMLInputElement>(`#${seat}-multipv`).value = String(multiPv);
+}
+
+function expectInputs(seat: Seat, movetime: number, hash: number, multiPv: number): void {
+  expect(element<HTMLInputElement>(`#${seat}-movetime`).value).toBe(String(movetime));
+  expect(element<HTMLInputElement>(`#${seat}-usi-hash`).value).toBe(String(hash));
+  expect(element<HTMLInputElement>(`#${seat}-multipv`).value).toBe(String(multiPv));
+}
+
+it("starts with A型NNUE and offers both evaluations only on the AI seat", () => {
+  expect(sessions[0]).toMatchObject({ seat: "white", evaluation: "nnue" });
+  expect(Array.from(element<HTMLSelectElement>("#white-engine").options, (option) => option.value))
+    .toEqual(["A型NNUE", "PST＋FM"]);
+  expect(element<HTMLSelectElement>("#white-engine").value).toBe("A型NNUE");
+  expect(document.querySelector("#black-engine")).toBeNull();
+});
+
+it("rejects an empty evaluation roster", () => {
+  expect(() => mountHumanVsAiPage(document.createElement("div"), [], RULES)).toThrow();
+  expect(sessions).toHaveLength(1);
+});
+
+it("recreates the Worker for a new evaluation and ignores selecting it again", () => {
+  const previous = sessions[0]!;
+  selectEngine("PST＋FM");
+  expect(previous.close).toHaveBeenCalledOnce();
+  expect(sessions).toHaveLength(2);
+  expect(sessions[1]).toMatchObject({ seat: "white", evaluation: "pst" });
+  selectEngine("PST＋FM");
+  expect(sessions).toHaveLength(2);
+  expect(boardView.toggleOrientation).not.toHaveBeenCalled();
+});
+
+it("moves the selected engine's inputs to the opposite AI seat when the human changes seats", () => {
+  selectEngine("PST＋FM");
+  const previous = sessions.at(-1)!;
+  declareResources(previous.controller, "white");
+  setInputs("white", 2400, 24, 3);
+  expect(document.querySelector("#black-multipv")).toBeNull();
+  element<HTMLInputElement>("#white-ponder").checked = true;
+  element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  expect(previous.close).toHaveBeenCalledOnce();
+  const current = sessions.at(-1)!;
+  expect(current).toMatchObject({ seat: "black", evaluation: "pst" });
+  expect(element<HTMLSelectElement>("#black-engine").value).toBe("PST＋FM");
+  expect(document.querySelector("#white-engine")).toBeNull();
+  declareResources(current.controller, "black");
+  expectInputs("black", 2400, 24, 3);
+  expect(document.querySelector("#black-threads")).toBeNull();
+  expect(element<HTMLInputElement>("#black-ponder").checked).toBe(true);
+  expect(boardView.toggleOrientation).toHaveBeenCalledOnce();
+});
+
+it("shows ranked PVs with their scores and keeps the first score in the search summary", () => {
+  const session = sessions[0]!;
+  declareResources(session.controller, "white");
+  element<HTMLInputElement>("#white-multipv").value = "3";
+  element<HTMLButtonElement>("#start-game").click();
+  expect(session.sent).toContainEqual({ seat: "white", line: "setoption name MultiPV value 3" });
+  session.handlers.searchInfo("white", { multipv: 1, score: "cp 39", pv: "6d6e" });
+  expect(element("#white-search p").textContent).toBe("pv 6d6e");
+  session.handlers.searchInfo("white", { multipv: 3, pv: "8d8e" });
+  session.handlers.searchInfo("white", { multipv: 2, score: "cp 36", pv: "7d7e" });
+  const rows = [...document.querySelectorAll<HTMLLIElement>("#white-search ol li")];
+  expect(rows.map((row) => [row.value, row.textContent?.split(/\s+/)])).toEqual([
+    [1, ["cp", "39", "6d6e"]], [2, ["cp", "36", "7d7e"]], [3, ["—", "8d8e"]],
+  ]);
+  expect(element("#white-search dl").textContent).toContain("scorecp 39");
+});
+
+it("remembers distinct engine inputs across reconnects, including changes before handshake", () => {
+  declareResources(sessions[0]!.controller, "white");
+  setInputs("white", 2300, 12, 2);
+  selectEngine("PST＋FM");
+  declareResources(sessions.at(-1)!.controller, "white");
+  setInputs("white", 4100, 32, 4);
+  selectEngine("A型NNUE");
+  const interrupted = sessions.at(-1)!;
+  selectEngine("PST＋FM");
+  declareResources(sessions.at(-1)!.controller, "white");
+  expectInputs("white", 4100, 32, 4);
+  declareResources(interrupted.controller, "white");
+  expectInputs("white", 4100, 32, 4);
+  selectEngine("A型NNUE");
+  declareResources(sessions.at(-1)!.controller, "white");
+  expectInputs("white", 2300, 12, 2);
+});
+
+it("preserves movetime inputs from clock mode while resetting the time mode on reconnect", () => {
+  declareResources(sessions[0]!.controller, "white");
+  setInputs("white", 3700, 28, 2);
+  element<HTMLInputElement>('input[name="timeMode"][value="clock"]').click();
+  element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  declareResources(sessions.at(-1)!.controller, "black");
+  expectInputs("black", 3700, 28, 2);
+  expect(element<HTMLInputElement>('input[name="timeMode"][value="movetime"]').checked).toBe(true);
+});
+
+const CUSTOM_BOARD = "11k/12/12/12/12/12/12/12/12/12/12/K10G";
+const CUSTOM_START = `${CUSTOM_BOARD} b - 41 1l`;
+const NEXT_START = "10k1/12/12/12/12/12/12/12/12/12/12/K10G w - 62";
+const AFTER_GOLD = "11k/12/12/12/12/12/12/12/12/12/12/K9G1";
+const LOADED_COMMAND = `position sfen ${CUSTOM_START} moves 1l2l 1a2a`;
+const LOADED_FINAL = "10k1/12/12/12/12/12/12/12/12/12/12/K9G1";
+const LOADED_BOARDS = [`${AFTER_GOLD} w`, `${LOADED_FINAL} b`];
+const PLAYED_BOARD = "10k1/12/12/12/12/12/12/12/12/12/12/K8G2";
+const NEXT_COMMAND = `position sfen ${NEXT_START} moves 2a2b`;
+const NEXT_BOARD = "12/10k1/12/12/12/12/12/12/12/12/12/K10G b";
+
+function typeStartPosition(sfen: string): void {
+  const source = element<HTMLTextAreaElement>("#position-editor-source");
+  source.value = sfen;
+  source.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function applyStartPosition(sfen: string): void {
+  element<HTMLButtonElement>("#edit-start-position").click();
+  typeStartPosition(sfen);
+  element<HTMLButtonElement>("#position-editor-apply").click();
+}
+
+async function applyLoadedPosition(
+  command = LOADED_COMMAND, sfen = `${LOADED_FINAL} b - 43 -`, boards: readonly string[] = LOADED_BOARDS,
+): Promise<void> {
+  vi.mocked(fetchPositionPreview).mockResolvedValueOnce({ sfen, boards });
+  element<HTMLButtonElement>("#edit-start-position").click();
+  typeStartPosition(command);
+  await vi.advanceTimersByTimeAsync(0);
+  const apply = element<HTMLButtonElement>("#position-editor-apply");
+  expect(apply.disabled).toBe(false);
+  apply.click();
+}
+
+function kifuRows(): HTMLButtonElement[] {
+  return [...document.querySelectorAll<HTMLButtonElement>("#kifu-list button")];
+}
+
+function expectKifuMoves(...moves: string[]): void {
+  expect(kifuRows().map((row) => row.querySelector("code")?.textContent)).toEqual(moves);
+}
+
+it("keeps the draft and settings lock through a Worker failure and disables editing during play", () => {
+  const edit = element<HTMLButtonElement>("#edit-start-position");
+  const session = sessions[0]!;
+  edit.click();
+  typeStartPosition(CUSTOM_START);
+  declare(session.controller, "white", RULES);
+  for (const control of ["#edit-start-position", "#rule-preset", "#white-engine", "#start-game", 'input[name="human-seat"]']) {
+    expect(element(control).matches(":disabled")).toBe(true);
+  }
+  session.controller.engineFailed("エンジンが終了しました。");
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(true);
+  expect(element<HTMLSelectElement>("#white-engine").disabled).toBe(true);
+  expect(element<HTMLInputElement>('input[name="human-seat"]').disabled).toBe(true);
+  expect(element<HTMLTextAreaElement>("#position-editor-source").value).toBe(CUSTOM_START);
+  element<HTMLButtonElement>("#position-editor-apply").click();
+  expect(element("#start-position-summary").textContent).toBe(CUSTOM_START);
+  expect(element<HTMLElement>("#game-board-stage").hidden).toBe(false);
+  expect(element("#position-label").textContent).toBe("現在局面");
+  expect(element<HTMLSelectElement>("#white-engine").disabled).toBe(false);
+  expect(element<HTMLInputElement>('input[name="human-seat"]').disabled).toBe(false);
+
+  selectEngine("PST＋FM");
+  const { controller } = sessions.at(-1)!;
+  declare(controller, "white", RULES);
+  element<HTMLButtonElement>("#start-game").click();
+  expect(element("#edit-start-position").matches(":disabled")).toBe(true);
+  controller.receive("white", "readyok");
+  controller.receive("white", state("b", "ongoing", CUSTOM_BOARD));
+  expect(controller.snapshot.phase).toBe("playing");
+  expect(element("#edit-start-position").matches(":disabled")).toBe(true);
+});
+
+it("keeps the start position through restart, engine reselection, and a human seat switch", () => {
+  const session = sessions[0]!;
+  declare(session.controller, "white", RULES);
+  applyStartPosition(NEXT_START);
+  expect(element("#start-position-summary").textContent).toBe(NEXT_START);
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
+  const startGame = vi.spyOn(session.controller, "startGame");
+  const start = element<HTMLButtonElement>("#start-game");
+  boardView.setPosition.mockClear();
+  start.click();
+  expect(startGame).toHaveBeenLastCalledWith(
+    expect.objectContaining({ startPosition: { baseSfen: NEXT_START, moves: [] } }),
+    NEXT_START.split(" ", 2).join(" "),
+  );
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
+  element<HTMLButtonElement>("#stop-game").click();
+  start.click();
+  expect(startGame).toHaveBeenCalledTimes(2);
+  expect(startGame).toHaveBeenLastCalledWith(
+    expect.objectContaining({ startPosition: { baseSfen: NEXT_START, moves: [] } }),
+    NEXT_START.split(" ", 2).join(" "),
+  );
+  element<HTMLButtonElement>("#stop-game").click();
+
+  selectEngine("PST＋FM");
+  expect(element("#start-position-summary").textContent).toBe(NEXT_START);
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
+  element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  expect(element("#start-position-summary").textContent).toBe(NEXT_START);
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
+  element<HTMLButtonElement>("#edit-start-position").click();
+  const editorStage = element(".position-editor-stage");
+  expect(editorStage.nextElementSibling?.getAttribute("aria-label")).toBe("後手の駒箱");
+  expect(editorStage.previousElementSibling?.getAttribute("aria-label")).toBe("先手の駒箱");
+  expect(element("#position-editor-board").classList.contains("orientation-gote")).toBe(true);
+  element<HTMLButtonElement>("#flip-board").click();
+  expect(editorStage.nextElementSibling?.getAttribute("aria-label")).toBe("先手の駒箱");
+  expect(element("#position-editor-board").classList.contains("orientation-sente")).toBe(true);
+  expect(element<HTMLTextAreaElement>("#position-editor-source").value).toBe(NEXT_START);
+  element<HTMLButtonElement>("#position-editor-cancel").click();
+  const replacement = sessions.at(-1)!;
+  declare(replacement.controller, "black", RULES);
+  element<HTMLButtonElement>("#start-game").click();
+  replacement.controller.receive("black", "readyok");
+  expect(replacement.sent).toContainEqual({ seat: "black", line: `position sfen ${NEXT_START}` });
+});
+
+it("applies a new loaded kifu without leaking the previous game or duplicating its copied moves", async () => {
+  const { controller, handlers, sent } = sessions[0]!;
+  declare(controller, "white", RULES);
+  await applyLoadedPosition();
+  element<HTMLButtonElement>("#start-game").click();
+  controller.receive("white", "readyok");
+  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
+  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
+  controller.receive("white", "moves 2l3l");
+  const boardHandlers = vi.mocked(createBoardView).mock.lastCall?.[3];
+  if (boardHandlers === undefined) throw new Error("Missing human board handlers");
+  boardHandlers.onMove("2l", "3l", false);
+  await Promise.resolve();
+  expect(sent).toContainEqual({ seat: "white", line: `${LOADED_COMMAND} 2l3l` });
+  controller.receive("white", state("w", "ongoing", PLAYED_BOARD));
+  expectKifuMoves("1l2l", "1a2a", "2l3l");
+  expect(element("#position-ply").textContent).toBe("3手目");
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(`${PLAYED_BOARD} w`, "2l3l");
+  controller.receive("white", "moves 2a3a");
+  controller.receive("white", "info score cp 75");
+  controller.receive("white", "bestmove 2a3a");
+  controller.receive("white", state("b", "draw repetition", "9k2/12/12/12/12/12/12/12/12/12/12/K8G2"));
+  expectKifuMoves("1l2l", "1a2a", "2l3l", "2a3a");
+  expect(renderGraph).toHaveBeenLastCalledWith([undefined, "cp 75"], expect.objectContaining({ initialBoardSfen: CUSTOM_START }));
+  const finished = controller.snapshot;
+
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    element<HTMLButtonElement>("#copy-game").click();
+    await Promise.resolve();
+    const copied = writeText.mock.lastCall?.[0];
+    expect(copied?.split("\n").at(-1)).toBe(`position sfen ${CUSTOM_START} moves 1l2l 1a2a 2l3l 2a3a`);
+    kifuRows()[3]!.click();
+    expect(element("#search-kicker").textContent).toBe("4手目の局面");
+    expect(element("#white-search-source").textContent).toBe("4手目の探索");
+    await applyLoadedPosition(NEXT_COMMAND, `${NEXT_BOARD} - 63 -`, [NEXT_BOARD]);
+    expect(element("#start-position-summary").textContent).toBe(NEXT_COMMAND);
+    expectKifuMoves("2a2b");
+    expect(element("#position-ply").textContent).toBe("1手目");
+    expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_BOARD, "2a2b");
+    expect(renderGraph).toHaveBeenLastCalledWith([], expect.objectContaining({ initialBoardSfen: NEXT_START }));
+    expectTermination("対局終了", "引き分け", "repetition");
+    expect(element("#search-kicker").textContent).toBe("最新値");
+    expect(element<HTMLElement>("#white-search-source").hidden).toBe(true);
+    expect(element("#white-search dl").textContent).toContain("scorecp 75");
+
+    boardView.setPosition.mockClear();
+    handlers.changed(finished);
+    expect(boardView.setPosition).not.toHaveBeenCalled();
+    expectKifuMoves("2a2b");
+    expect(renderGraph).toHaveBeenLastCalledWith([], expect.objectContaining({ initialBoardSfen: NEXT_START, viewedPly: null }));
+    kifuRows()[0]!.click();
+    expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_BOARD, "2a2b");
+    expect(element("#position-label").textContent).toBe(PAST_POSITION_NOTICE);
+    expectKifuMoves("2a2b");
+    expect(renderGraph).toHaveBeenLastCalledWith([], expect.objectContaining({ initialBoardSfen: NEXT_START, viewedPly: 1 }));
+    expect(element("#search-kicker").textContent).toBe("1手目の局面");
+    expect(element<HTMLElement>("#white-search-source").hidden).toBe(true);
+    expect(element("#white-search-source").textContent).toBe("");
+    expect(element("#white-search p").textContent).toBe("pv —");
+    expectTermination("対局終了", "引き分け", "repetition");
+    element<HTMLButtonElement>("#copy-game").click();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenLastCalledWith(copied);
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("shows the applied loaded moves immediately and starts from the matched preview, not the selected past ply", async () => {
+  const { controller, sent } = sessions[0]!;
+  declare(controller, "white", RULES);
+  await applyLoadedPosition();
+  expectKifuMoves("1l2l", "1a2a");
+  expect(element("#move-count").textContent).toBe("2手");
+  expect(element("#position-ply").textContent).toBe("2手目");
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[1], "1a2a");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  kifuRows()[0]!.click();
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[0], "1l2l");
+
+  const startGame = vi.spyOn(controller, "startGame");
+  element<HTMLButtonElement>("#start-game").click();
+  expect(startGame).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ startPosition: { baseSfen: CUSTOM_START, moves: ["1l2l", "1a2a"] } }),
+    LOADED_BOARDS[1],
+  );
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[1], "1a2a");
+  expect(element("#position-label").textContent).toBe("現在局面");
+  kifuRows()[0]!.click();
+  boardView.setPosition.mockClear();
+  controller.receive("white", "readyok");
+  expect(controller.snapshot.phase).toBe("starting");
+  expect(element("#position-ply").textContent).toBe("1手目");
+  expect(boardView.setPosition).not.toHaveBeenCalled();
+  expect(sent).toContainEqual({ seat: "white", line: LOADED_COMMAND });
+  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
+  expect(controller.snapshot.phase).toBe("playing");
+  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
+  controller.receive("white", "moves 2l3l");
+  expect(controller.snapshot.turnActivity).toBe("awaiting-human-move");
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  element<HTMLButtonElement>("#live-position").click();
+  expect(boardView.setInput).toHaveBeenLastCalledWith({ color: "black", dests: new Map([["2l", ["3l"]]]) });
+  kifuRows()[0]!.click();
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  element<HTMLButtonElement>("#live-position").click();
+  expect(boardView.setInput).toHaveBeenLastCalledWith({ color: "black", dests: new Map([["2l", ["3l"]]]) });
+
+  boardView.setPosition.mockClear();
+  controller.submitHumanMove("2l3l");
+  expect(boardView.setPosition).not.toHaveBeenCalled();
+  expect(element("#move-count").textContent).toBe("3手");
+  expectKifuMoves("1l2l", "1a2a", "2l3l");
+  expect(kifuRows()[2]!.disabled).toBe(true);
+  expect(element("#position-ply").textContent).toBe("2手目");
+  kifuRows()[0]!.click();
+  element<HTMLButtonElement>("#live-position").click();
+  expect(boardView.setInput).toHaveBeenLastCalledWith(undefined);
+  expect(element("#position-ply").textContent).toBe("2手目");
+  controller.receive("white", state("w", "ongoing", PLAYED_BOARD));
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(`${PLAYED_BOARD} w`, "2l3l");
+  expect(kifuRows()[2]!.disabled).toBe(false);
+  expect(element("#position-ply").textContent).toBe("3手目");
+});
+
+it("preserves the hidden board on editor cancel and keeps loaded rows after rejection, engine reselection and seat change", async () => {
+  const { controller } = sessions[0]!;
+  declare(controller, "white", RULES);
+  await applyLoadedPosition();
+  element<HTMLButtonElement>("#edit-start-position").click();
+  kifuRows()[0]!.click();
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[0], "1l2l");
+  boardView.setPosition.mockClear();
+  element<HTMLButtonElement>("#position-editor-cancel").click();
+  expect(boardView.setPosition).not.toHaveBeenCalled();
+  expect(element("#position-ply").textContent).toBe("1手目");
+  expect(element("#position-label").textContent).toBe(PAST_POSITION_NOTICE);
+  expect(element("#rule-preset").matches(":disabled")).toBe(false);
+
+  element<HTMLButtonElement>("#start-game").click();
+  controller.receive("white", "readyok");
+  controller.receive("white", "info string error: cannot apply start position");
+  expect(controller.snapshot.outcome?.kind).toBe("cancelled");
+  expectKifuMoves("1l2l", "1a2a");
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[1], "1a2a");
+  kifuRows()[0]!.click();
+  selectEngine("PST＋FM");
+  expectKifuMoves("1l2l", "1a2a");
+  expect(element("#position-ply").textContent).toBe("2手目");
+  kifuRows()[0]!.click();
+  element<HTMLInputElement>('input[name="human-seat"][value="white"]').click();
+  expectKifuMoves("1l2l", "1a2a");
+  expect(element("#position-ply").textContent).toBe("2手目");
+  expect(boardView.setPosition).toHaveBeenLastCalledWith(LOADED_BOARDS[1], "1a2a");
+});

@@ -44,6 +44,8 @@ jobs:
         run: cargo test --locked -p minase-wasm-rules
       - name: Build the engine, tuning engine, and rules wasm modules
         run: PATH="$RUNNER_TEMP/wasm-bindgen/bin:$PATH" npm run build:wasm
+      - name: Test the play interface and rules wasm
+        run: npm test
       - name: Download and verify the evaluation network
         run: npm run fetch:net
       - name: Build the static site

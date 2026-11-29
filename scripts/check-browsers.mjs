@@ -7,8 +7,10 @@ const { values } = parseArgs({
   options: { page: { type: "string" }, browser: { type: "string" }, query: { type: "string" } },
 });
 const { page: pageName, browser: browserName, query } = values;
-if ((pageName !== "script" && pageName !== "deep") || (browserName !== "chrome" && browserName !== "firefox")) {
-  throw new Error("Usage: npm run check:browsers -- --page script|deep --browser chrome|firefox [--query 'key=value']");
+if (!["script", "deep", "preview", "no-jspi"].includes(pageName) ||
+    (browserName !== "chrome" && browserName !== "firefox") ||
+    (pageName === "no-jspi" && browserName !== "chrome")) {
+  throw new Error("Usage: npm run check:browsers -- --page script|deep|preview|no-jspi --browser chrome|firefox [--query 'key=value'] (no-jspi: Chrome only)");
 }
 
 const command = browserName === "chrome" ? "google-chrome-stable" : "firefox";
@@ -17,13 +19,16 @@ const host = "127.0.0.1";
 const server = await preview({ preview: { host, port: 0 } });
 try {
   const { port } = server.httpServer.address();
-  const url = new URL(`${server.config.base}${pageName}/`, `http://${host}:${port}`);
+  const path = pageName === "no-jspi" ? server.config.base : `${server.config.base}${pageName}/`;
+  const url = new URL(path, `http://${host}:${port}`);
   if (query !== undefined) url.search = query;
   const browser = await puppeteer.launch({
     browser: browserName,
     protocol: browserName === "firefox" ? "webDriverBiDi" : "cdp",
     executablePath,
     headless: true,
+    // Chromium's V8 has no JSPI-only switch; jitless disables WebAssembly, including JSPI.
+    args: pageName === "no-jspi" ? ["--js-flags=--jitless"] : [],
   });
   try {
     const page = await browser.newPage();
@@ -31,6 +36,25 @@ try {
     page.once("pageerror", reject);
     const result = async () => {
       await page.goto(url.href, { waitUntil: "domcontentloaded" });
+      if (pageName === "no-jspi") {
+        await page.waitForFunction(
+          () => document.querySelector("#unsupported-browser") || document.querySelector("#settings-form"),
+          { timeout: 8_000 },
+        );
+        return JSON.stringify(await page.evaluate(() => {
+          const reason = document.querySelector("#unsupported-browser")?.innerText ?? null;
+          const wasm = globalThis.WebAssembly;
+          const jspi = {
+            Suspending: typeof wasm?.Suspending === "function",
+            promising: typeof wasm?.promising === "function",
+          };
+          const gameShown = document.querySelector("#settings-form") !== null;
+          const pass = !(jspi.Suspending && jspi.promising) && !gameShown &&
+            reason !== null && reason.includes("WebAssembly の JSPI に対応していません") &&
+            reason.includes("Chrome") && reason.includes("137") && reason.includes("Firefox 153");
+          return { pass, userAgent: navigator.userAgent, jspi, gameShown, reason };
+        }), null, 2);
+      }
       await page.waitForFunction(() => document.querySelector("#report")?.getAttribute("data-done") === "true", {
         timeout: pageName === "deep" ? 900_000 : 240_000,
       });

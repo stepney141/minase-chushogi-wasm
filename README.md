@@ -3,6 +3,13 @@
 中将棋エンジン [minase](https://github.com/stepney141/minase) を WebAssembly にコンパイルし、ブラウザ内だけで動かす中将棋の対局アプリです。
 現在開発中で、[GitHub Pages](https://stepney141.net/minase-chushogi-wasm/) で準備中のページを公開します。
 
+対局には WebAssembly の JSPI に対応するブラウザが必要です。
+Linux 版と Android 版の Chrome は 137 以降、Linux 版の Firefox は 153 以降に対応します。
+Edge 137 以降と Safari 27 以降（iOS 27 以降）も JSPI に対応しますが、対局の動作は未検証です。
+
+人間対 AI の画面と規則照会は [minase-gui の `dc03a6c`](https://github.com/stepney141/minase-gui/tree/dc03a6c52bcc2013718c8cfa150ba2613426946f) から移植しました。
+以後の minase-gui の変更は自動では同期しません。
+
 ## 手元でのビルド
 
 Rust は `rustup` で管理し、`rust-toolchain.toml` の Rust 1.100.0 と `wasm32-unknown-unknown` を使います。
@@ -16,6 +23,8 @@ npm ci
 cargo test --locked -p minase-wasm-rules
 npm run build:wasm
 npm run fetch:net
+npm run typecheck
+npm test
 npm run build
 npm run preview
 ```
@@ -39,7 +48,9 @@ URL の引数 `evaluation=nnue` または `evaluation=pst` で台本と応答時
 別の台本を `site/public/` に置くと、URL の引数 `script=deep/other.usi` などで、配信先のルートからの相対パスを指定できます。
 台本は `isready` を含み、最終行を `go depth 19` にしてください。
 完了まで数分かかることがあります。
-両方のページに、結果をコピーできる JSON 欄があります。
+
+[`/preview/`](http://localhost:4173/minase-chushogi-wasm/preview/) は、9,998 手の棋譜をプレビューし、局面の照会で画面のスレッドが塞がる時間を 10 回測ります。
+各ページに、結果をコピーできる JSON 欄があります。
 
 ビルド後、次のコマンドを実行すると、ローカルのプレビューが立ち上がり、Linux の `google-chrome-stable` または `firefox` がヘッドレスでページを開きます。
 結果の JSON は標準出力に出ます。
@@ -48,9 +59,10 @@ URL の引数 `evaluation=nnue` または `evaluation=pst` で台本と応答時
 npm run --silent check:browsers -- --page script --browser chrome --query evaluation=nnue
 npm run --silent check:browsers -- --page script --browser firefox --query evaluation=pst
 npm run --silent check:browsers -- --page deep --browser chrome
+npm run --silent check:browsers -- --page preview --browser chrome
+npm run --silent check:browsers -- --page preview --browser firefox
+npm run --silent check:browsers -- --page no-jspi --browser chrome
 ```
-
-規則照会の移植元は [minase-gui の `dc03a6c`](https://github.com/stepney141/minase-gui/blob/dc03a6c52bcc2013718c8cfa150ba2613426946f/src/main.rs) です。
 
 ## ライセンス
 

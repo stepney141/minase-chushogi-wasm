@@ -3,9 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>minase 中将棋</title>
 </head>
 <body>
-  <p>対局アプリは準備中です。</p>
+  <div id="app"></div>
+  <noscript><p>対局には JavaScript が必要です。</p></noscript>
+  <footer class="app-shell site-credits">
+    <p>Edge と Safari での対局の動作は未検証です。</p>
+    <details>
+      <summary>ソースとライセンス</summary>
+      <p><a id="app-source">この版のソース</a>、<a id="minase-source">minase</a></p>
+      <ul>
+        <li>アプリ、minase エンジン、<a href="https://www.npmjs.com/package/shogiground/v/0.10.3">shogiground</a>：<a id="app-license">GPL-3.0-or-later</a></li>
+        <li><details><summary>minase-core：MIT</summary><pre id="core-notice"></pre></details></li>
+        <li><details><summary>Chart.js：MIT</summary><pre id="chart-notice"></pre></details></li>
+        <li>A型 NNUE 評価ネット：stepney141、<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。
+          <a id="network-source">取得元（Hugging Face）</a>のリビジョン <code id="network-revision"></code> を、改変せずに配布しています。</li>
+        <li>駒画像「Ryoko 1-Kanji」：<a href="https://github.com/nexxogen">nexxogen</a>、<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>。
+          <a href="https://github.com/WandererXII/lishogi/blob/master/COPYING.md">Lishogi</a> から取得し、ファイル名を変更しています。
+          このライセンスは画像だけに適用されます。
+          <details><summary>駒画像のライセンス表示</summary><pre id="piece-notice"></pre></details></li>
+      </ul>
+    </details>
+  </footer>
+  <script type="module" src="./main.ts"></script>
 </body>
 </html>
