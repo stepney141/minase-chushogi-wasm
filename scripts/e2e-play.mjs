@@ -3,17 +3,18 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import puppeteer, { TimeoutError } from "puppeteer-core";
-import { preview } from "vite";
+import net from "../net.json" with { type: "json" };
 
 const UI_TIMEOUT = 8_000;
 const EVALUATION = { nnue: "A型NNUE", pst: "PST＋FM" };
 const opposite = (seat) => seat === "black" ? "white" : "black";
 const winLabel = (seat) => seat === "black" ? "先手勝ち" : "後手勝ち";
 const timeoutLabel = (seat) => seat === "black" ? "先手の時間切れ" : "後手の時間切れ";
+const switchesEvaluation = (mode) => mode === "switch" || mode === "public";
 
 function readOptions() {
   const { values } = parseArgs({ options: Object.fromEntries([
-    "mode", "browser", "evaluation", "seat", "time", "movetime-ms", "main-seconds",
+    "mode", "browser", "url", "evaluation", "seat", "time", "movetime-ms", "main-seconds",
     "byoyomi-seconds", "multipv", "games", "rules", "seed", "limit-seconds", "ponder",
   ].map((name) => [name, { type: name === "ponder" ? "boolean" : "string" }])) });
   function choice(name, choices, defaultValue) {
@@ -29,7 +30,10 @@ function readOptions() {
     return number;
   }
   const browser = choice("browser", ["chrome", "firefox"]);
-  const mode = choice("mode", ["play", "switch", "restart", "background"], "play");
+  const mode = choice("mode", ["play", "switch", "restart", "background", "public"], "play");
+  const url = values.url === undefined ? undefined : new URL(values.url);
+  assert(url === undefined || ["http:", "https:"].includes(url.protocol), "--url には HTTP(S) URL を指定してください。");
+  assert(mode !== "public" || url !== undefined, "--mode public には --url が必要です。");
   const time = mode === "background" ? "clock" : choice("time", ["movetime", "clock", "byoyomi"], "movetime");
   const scenarioSettings = mode === "restart" || mode === "background"
     ? ["seat", "time", "movetime-ms", "byoyomi-seconds", "ponder", "limit-seconds"] : [];
@@ -43,13 +47,13 @@ function readOptions() {
     time === "byoyomi" ? 0 : 1, 2_000_000);
   const byoyomiSeconds = time === "byoyomi" ? integer("byoyomi-seconds", 1, 1, 100_000) : 0;
   return {
-    browser, mode, time, mainSeconds, byoyomiSeconds,
+    browser, mode, url, time, mainSeconds, byoyomiSeconds,
     evaluation: choice("evaluation", Object.keys(EVALUATION), "nnue"),
     seat: choice("seat", ["black", "white"], "black"),
     rules: choice("rules", ["lishogi", "federation", "hachu"], "lishogi"),
     movetimeMs: integer("movetime-ms", 25),
     multipv: integer("multipv", 1),
-    games: mode === "switch" ? 2 : integer("games", 1),
+    games: switchesEvaluation(mode) ? 2 : integer("games", 1),
     seed: integer("seed", 1, 0, 0xffff_ffff),
     limitSeconds: integer("limit-seconds", 300, 1, 2_000_000),
     ponder: values.ponder === true,
@@ -509,17 +513,125 @@ async function verifyBackground(browser, page, log, pageErrors, options) {
   };
 }
 
+async function readServiceWorkers(page) {
+  return page.evaluate(async () => {
+    const workers = navigator.serviceWorker;
+    return {
+      registrations: workers === undefined ? null : (await workers.getRegistrations()).map(({ scope }) => scope),
+      controlled: Boolean(workers?.controller),
+    };
+  });
+}
+
+const noServiceWorkers = ({ registrations, controlled }) => registrations?.length === 0 && !controlled;
+
+async function checkHttpLink(link) {
+  try {
+    const url = new URL(link.url);
+    assert.equal(url.protocol, "https:");
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "minase-chushogi-wasm release E2E (https://github.com/stepney141/minase-chushogi-wasm)",
+        Accept: "text/html, application/xhtml+xml, */*;q=0.8",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const mitigation = response.headers.get("cf-mitigated");
+    await response.body?.cancel();
+    return { ...link, status: response.status, resolvedUrl: response.url, ...(mitigation === null ? {} : { mitigation }) };
+  } catch (error) {
+    return { ...link, status: null, error: error.cause?.message ?? error.message };
+  }
+}
+
+async function verifyCredits(page) {
+  const panel = "footer.site-credits > details";
+  const ccBy4 = "https://creativecommons.org/licenses/by/4.0/";
+  const ccBySa4 = "https://creativecommons.org/licenses/by-sa/4.0/";
+  await page.click(`${panel} > summary`);
+  for (const notice of ["core-notice", "chart-notice", "piece-notice"]) {
+    await page.click(`${panel} details:has(> #${notice}) > summary`);
+  }
+  const credits = await page.$eval(panel, (element, ccBy4, ccBySa4) => {
+    const shownText = (node) => node?.checkVisibility() ? node.innerText.trim() : "";
+    const notice = (id) => {
+      const content = element.querySelector(`#${id}`);
+      return { title: shownText(content?.parentElement.querySelector("summary")), text: shownText(content) };
+    };
+    const network = element.querySelector("#network-source")?.closest("li");
+    const pieces = element.querySelector("#piece-notice")?.closest("li");
+    const license = (row, label, url) => Array.from(row?.querySelectorAll("a") ?? []).some(
+      (link) => shownText(link) === label && link.href === url,
+    );
+    return {
+      title: shownText(element.querySelector(":scope > summary")),
+      core: notice("core-notice"),
+      chart: notice("chart-notice"),
+      pieces: notice("piece-notice"),
+      networkText: shownText(network),
+      networkRevision: shownText(element.querySelector("#network-revision")),
+      networkLicense: license(network, "CC BY 4.0", ccBy4),
+      pieceLicense: license(pieces, "CC BY-SA 4.0", ccBySa4),
+      links: Array.from(element.querySelectorAll("a")).filter((link) => link.checkVisibility()).map(
+        (link) => ({ id: link.id, label: shownText(link), url: link.href }),
+      ),
+    };
+  }, ccBy4, ccBySa4);
+  const byId = new Map(credits.links.map((link) => [link.id, link]));
+  const appSource = byId.get("app-source");
+  const appCommit = appSource?.url.match(/^https:\/\/github\.com\/stepney141\/minase-chushogi-wasm\/tree\/([a-f0-9]{40})$/)?.[1] ?? null;
+  const appLicense = byId.get("app-license");
+  const minaseSource = byId.get("minase-source");
+  const isMit = ({ title, text }, name) => title.includes(name) && title.includes("MIT") &&
+    text.includes("Copyright") && text.includes("Permission is hereby granted");
+  const checks = {
+    panel: credits.title === "ソースとライセンス",
+    appSource: appSource?.label === "この版のソース" && appCommit !== null,
+    minaseTag: minaseSource?.label === "minase 3.2.0" &&
+      minaseSource.url === "https://github.com/stepney141/minase/tree/v3.2.0",
+    minaseCrate: byId.get("minase-crate")?.url === "https://crates.io/crates/minase/3.2.0",
+    gpl: appCommit !== null && appLicense?.label === "GPL-3.0-or-later" &&
+      appLicense.url === `https://github.com/stepney141/minase-chushogi-wasm/blob/${appCommit}/LICENSE`,
+    minaseCoreMit: isMit(credits.core, "minase-core"),
+    chartJsMit: isMit(credits.chart, "Chart.js"),
+    networkAuthor: /\bstepney141\b/.test(credits.networkText),
+    networkCcBy4: credits.networkLicense,
+    networkOrigin: byId.get("network-source")?.url === net.url &&
+      credits.networkRevision === net.url.match(/\/resolve\/([a-f0-9]{40})\//)?.[1],
+    networkUnmodified: credits.networkText.includes("改変せずに配布"),
+    piecesCcBySa4: credits.pieceLicense && credits.pieces.text.includes("CC BY-SA 4.0"),
+  };
+  const requiredIds = new Set(["app-source", "minase-source", "minase-crate", "app-license", "network-source"]);
+  const links = await Promise.all(credits.links.map((link) => checkHttpLink({
+    ...link, required: requiredIds.has(link.id) || link.url === ccBy4 || link.url === ccBySa4,
+  })));
+  return {
+    pass: Object.values(checks).every(Boolean) && links.every(({ required, status }) => !required || status === 200),
+    appCommit, networkRevision: credits.networkRevision, checks, links,
+  };
+}
+
 async function run(browser, url, options) {
   const page = await browser.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  const response = await page.goto(url.href, { waitUntil: "domcontentloaded" });
-  assert(response?.ok(), `ビルド済みの対局画面を開けません: ${response?.status()} ${url}`);
-  await waitToStart(page);
-  const log = await observeConnectionLog(page);
   const userAgent = await page.evaluate(() => navigator.userAgent);
-  const report = { options, userAgent };
+  const publicPage = options.mode === "public" ? { gameScreenShown: false, pageErrors } : undefined;
+  const report = { options, userAgent, ...(publicPage === undefined ? {} : { publicPage }) };
+  let log;
   try {
+    const response = await page.goto(url.href, { waitUntil: "domcontentloaded" });
+    if (publicPage !== undefined) {
+      publicPage.url = page.url();
+      publicPage.httpStatus = response?.status() ?? null;
+    }
+    assert(response?.ok(), `ビルド済みの対局画面を開けません: ${response?.status()} ${url}`);
+    await waitToStart(page);
+    if (publicPage !== undefined) {
+      publicPage.gameScreenShown = true;
+      publicPage.serviceWorker = { initial: await readServiceWorkers(page) };
+    }
+    log = await observeConnectionLog(page);
     if (options.mode === "background") {
       return { ...report, ...await verifyBackground(browser, page, log, pageErrors, options) };
     }
@@ -551,32 +663,48 @@ async function run(browser, url, options) {
     }
     const games = [];
     for (let i = 0; i < options.games; i++) {
-      const evaluation = options.mode === "switch" && i === 1 ? (options.evaluation === "nnue" ? "pst" : "nnue") : options.evaluation;
+      const evaluation = switchesEvaluation(options.mode) && i === 1 ? (options.evaluation === "nnue" ? "pst" : "nnue") : options.evaluation;
       const game = await playGame(page, log, pageErrors, { ...options, evaluation }, (options.seed + i) >>> 0);
       games.push(game);
       if (game.failure !== null || !noErrors(game.errors) || game.kind === "failed") break;
     }
+    let publicPass = true;
+    if (publicPage !== undefined) {
+      publicPage.credits = await verifyCredits(page).catch((error) => ({ pass: false, error: error.message }));
+      publicPage.serviceWorker.final = await readServiceWorkers(page);
+      publicPass = publicPage.credits.pass && pageErrors.length === 0 &&
+        Object.values(publicPage.serviceWorker).every(noServiceWorkers);
+    }
     return {
-      ...report, pass: games.length === options.games && games.every(({ pass }) => pass),
+      ...report, pass: publicPass && games.length === options.games && games.every(({ pass }) => pass),
       completed: games.filter(({ completed }) => completed).length,
       cutoffs: games.filter(({ kind }) => kind === "cutoff").length,
       aiTimeouts: games.filter(({ aiTimeout }) => aiTimeout).length,
       humanTimeouts: games.filter(({ humanTimeout }) => humanTimeout).length,
       games,
     };
+  } catch (error) {
+    if (publicPage === undefined) throw error;
+    return { ...report, pass: false, failure: error.message };
   } finally {
-    await log.dispose();
+    await log?.dispose();
   }
 }
 
 const options = readOptions();
-const host = "127.0.0.1";
-const server = await preview({ logLevel: "silent", preview: { host, port: 0 } });
+let server;
 try {
-  const { port } = server.httpServer.address();
-  const url = new URL(server.config.base, `http://${host}:${port}`);
+  let url = options.url;
+  if (url === undefined) {
+    const { preview } = await import("vite");
+    const host = "127.0.0.1";
+    server = await preview({ logLevel: "silent", preview: { host, port: 0 } });
+    const { port } = server.httpServer.address();
+    url = new URL(server.config.base, `http://${host}:${port}`);
+  }
   const command = options.browser === "chrome" ? "google-chrome-stable" : "firefox";
   const executablePath = execFileSync("sh", ["-c", 'command -v "$1"', "sh", command], { encoding: "utf8" }).trim();
+  // Puppeteer supplies a fresh temporary profile when no userDataDir is set.
   const browser = await puppeteer.launch({
     browser: options.browser,
     protocol: options.browser === "firefox" ? "webDriverBiDi" : "cdp",
@@ -595,5 +723,5 @@ try {
     await browser.close();
   }
 } finally {
-  await server.close();
+  await server?.close();
 }
