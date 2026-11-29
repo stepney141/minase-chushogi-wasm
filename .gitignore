@@ -1,3 +1,5 @@
 target/
 node_modules/
 dist/
+/site/public/nets/
+/site/wasm/

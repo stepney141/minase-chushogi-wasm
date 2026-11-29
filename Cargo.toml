@@ -1,0 +1,21 @@
+[workspace]
+members = ["crates/engine", "crates/rules"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+minase = { git = "https://github.com/stepney141/minase", rev = "0ec16f1bf9d2e09ecae4b56096bfcd3b13dd45ef", default-features = false }
+minase-core = { git = "https://github.com/stepney141/minase", rev = "0ec16f1bf9d2e09ecae4b56096bfcd3b13dd45ef" }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+# JSPI requires wasm exception handling in the runtime, not Rust panic unwinding.
+panic = "abort"
