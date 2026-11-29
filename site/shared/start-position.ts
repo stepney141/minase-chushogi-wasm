@@ -1,6 +1,7 @@
 import { boardToSfen, sfenToBoard } from "shogiground/sfen";
 
 import { INITIAL_BOARD_SFEN, chuRoleFromForsyth, chuRoleToForsyth, usiMoveToSquares } from "./board";
+import { tr } from "./i18n";
 import type { Seat } from "./types";
 
 export interface StartPosition {
@@ -17,7 +18,10 @@ const DEFERRED_PROMOTION_FIELD = new RegExp(`^(?:-|${SQUARE}(?:,${SQUARE})*)$`);
 
 function checkAscii(value: string): void {
   if (/[^\x20-\x7e]/.test(value)) {
-    throw new Error("開始指定には印字可能なASCII文字と半角空白だけを使ってください。");
+    throw new Error(tr({
+      ja: "開始指定には印字可能なASCII文字と半角空白だけを使ってください。",
+      en: "Use only printable ASCII characters and spaces for the start position.",
+    }));
   }
 }
 
@@ -28,23 +32,41 @@ function words(value: string): string[] {
 function checkSfenFields(fields: readonly string[]): string {
   const [board, turn, lionCapture, moveNumber, deferredPromotion] = fields;
   if ((fields.length !== 4 && fields.length !== 5) || board === undefined) {
-    throw new Error("拡張SFENは4欄または5欄で指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENは4欄または5欄で指定してください。",
+      en: "Extended SFEN must have four or five fields.",
+    }));
   }
   const pieces = sfenToBoard(board, BOARD_DIMENSIONS, chuRoleFromForsyth);
   if (boardToSfen(pieces, BOARD_DIMENSIONS, chuRoleToForsyth) !== board) {
-    throw new Error("拡張SFENの第1欄は中将棋の12×12の盤面を指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENの第1欄は中将棋の12×12の盤面を指定してください。",
+      en: "Field 1 of extended SFEN must specify a 12×12 Chu shogi board.",
+    }));
   }
   if (turn !== "b" && turn !== "w") {
-    throw new Error("拡張SFENの第2欄は b または w を指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENの第2欄は b または w を指定してください。",
+      en: "Field 2 of extended SFEN must be b or w.",
+    }));
   }
   if (lionCapture === undefined || !LION_CAPTURE_FIELD.test(lionCapture)) {
-    throw new Error("拡張SFENの第3欄は升名または - を指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENの第3欄は升名または - を指定してください。",
+      en: "Field 3 of extended SFEN must be a square name or -.",
+    }));
   }
   if (moveNumber === undefined || !/^\d+$/.test(moveNumber)) {
-    throw new Error("拡張SFENの第4欄は数字だけで指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENの第4欄は数字だけで指定してください。",
+      en: "Field 4 of extended SFEN must contain only digits.",
+    }));
   }
   if (deferredPromotion !== undefined && !DEFERRED_PROMOTION_FIELD.test(deferredPromotion)) {
-    throw new Error("拡張SFENの第5欄はコンマで区切った升名または - を指定してください。");
+    throw new Error(tr({
+      ja: "拡張SFENの第5欄はコンマで区切った升名または - を指定してください。",
+      en: "Field 5 of extended SFEN must be a comma-separated list of square names or -.",
+    }));
   }
   return moveNumber;
 }
@@ -69,12 +91,15 @@ export function parseStartPosition(input: string): StartPosition {
     fields.shift();
     head = fields[0];
     if (head !== "startpos" && head !== "sfen") {
-      throw new Error("position の後には startpos または sfen を指定してください。");
+      throw new Error(tr({
+        ja: "position の後には startpos または sfen を指定してください。",
+        en: "Use startpos or sfen after position.",
+      }));
     }
   }
   if (head === "startpos") {
     if (fields.length > 1 && fields[1] !== "moves") {
-      throw new Error("startpos の後には moves を指定してください。");
+      throw new Error(tr({ ja: "startpos の後には moves を指定してください。", en: "Use moves after startpos." }));
     }
     const moves = fields.slice(2);
     for (const move of moves) usiMoveToSquares(move);

@@ -4,6 +4,7 @@ import { sfenToBoard } from "shogiground/sfen";
 import type { Key, Piece } from "shogiground/types";
 
 import { fetchDestinations } from "./destinations";
+import { tr } from "./i18n";
 import type { BoardOrientation, Seat } from "./types";
 
 export const INITIAL_BOARD_SFEN =
@@ -164,7 +165,7 @@ export function createBoardView(
     try {
       squares = await fetchDestinations(renderedBoard, key);
     } catch (error) {
-      console.error("移動先の取得に失敗しました。", error);
+      console.error(tr({ ja: "移動先の取得に失敗しました。", en: "Could not load destination squares." }), error);
       if (destinationRequest === request) clearDestinations();
       return;
     }
@@ -297,7 +298,7 @@ export function usiMoveToSquares(move: string): Key[] {
   }
 
   if (consumed !== body.length || keys.length < 2 || keys.length > 3) {
-    throw new Error(`USI着手を解析できません: ${move}`);
+    throw new Error(tr({ ja: `USI着手を解析できません: ${move}`, en: `Could not parse USI move: ${move}` }));
   }
 
   return keys;
@@ -348,12 +349,15 @@ function parseDisplaySfen(sfen: string): {
   const fields = sfen.trim().split(/\s+/);
   const board = fields[0];
   if (board === undefined || board.split("/").length !== 12) {
-    throw new Error("盤面表示には12段のSFEN盤面部が必要です。");
+    throw new Error(tr({
+      ja: "盤面表示には12段のSFEN盤面部が必要です。",
+      en: "The SFEN board must have 12 ranks to display it.",
+    }));
   }
 
   const sideToMove = fields[1];
   if (sideToMove !== undefined && sideToMove !== "b" && sideToMove !== "w") {
-    throw new Error(`SFENの手番が不正です: ${sideToMove}`);
+    throw new Error(tr({ ja: `SFENの手番が不正です: ${sideToMove}`, en: `Invalid side to move in SFEN: ${sideToMove}` }));
   }
 
   return {

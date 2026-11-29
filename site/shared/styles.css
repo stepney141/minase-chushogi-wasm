@@ -108,6 +108,30 @@ summary:focus-visible {
   font-weight: 700;
 }
 
+.header-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px 16px;
+}
+
+.language-switch {
+  display: flex;
+  gap: 4px;
+}
+
+.language-switch button {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.language-switch button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
 .site-credits {
   padding-top: 0;
   color: var(--text-muted);

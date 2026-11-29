@@ -1,4 +1,5 @@
 import { queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import { createRuleSettings, ruleSettingsTemplate } from "./rule-settings";
 import { formatStartPosition, isInitialStartPosition } from "./start-position";
 import { DEFAULT_MOVETIME_MS, effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
@@ -50,33 +51,36 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
     <section class="settings-panel" aria-labelledby="settings-heading">
       <div class="section-heading">
         <div>
-          <p class="section-kicker">対局条件</p>
-          <h2 id="settings-heading">設定</h2>
+          <p class="section-kicker">${tr({ ja: "対局条件", en: "Game setup" })}</p>
+          <h2 id="settings-heading">${tr({ ja: "設定", en: "Settings" })}</h2>
         </div>
         <p id="settings-status" class="inline-status" role="status"></p>
       </div>
       <form id="settings-form" class="settings-form" novalidate>
         ${ruleSettingsTemplate()}
         <fieldset class="field start-position-field">
-          <legend>開始局面</legend>
+          <legend>${tr({ ja: "開始局面", en: "Start position" })}</legend>
           <p id="start-position-summary"></p>
           <button id="edit-start-position" class="secondary-button" type="button"
-            aria-describedby="start-position-history start-position-error">開始局面を編集</button>
+            aria-describedby="start-position-history start-position-error">${tr({ ja: "開始局面を編集", en: "Edit start position" })}</button>
           <small id="start-position-error" class="field-error" role="alert"></small>
-          <small id="start-position-history">拡張SFENだけで開始局面を指定すると、それ以前の履歴は引き継がれず、千日手の判定はその局面から数え始めます。</small>
+          <small id="start-position-history">${tr({
+            ja: "拡張SFENだけで開始局面を指定すると、それ以前の履歴は引き継がれず、千日手の判定はその局面から数え始めます。",
+            en: "If you use only extended SFEN to specify the start position, earlier moves are not carried over. Repetition counts start from that position.",
+          })}</small>
         </fieldset>
         <fieldset class="field seat-field">
-          <legend>手番</legend>
+          <legend>${tr({ ja: "手番", en: "Your side" })}</legend>
           <div class="seat-options">
-            ${SEATS.map((seat) => `<label><input type="radio" name="human-seat" value="${seat}"${seat === mode.humanSeat ? " checked" : ""}>${seat === "black" ? "先手" : "後手"}</label>`).join("")}
+            ${SEATS.map((seat) => `<label><input type="radio" name="human-seat" value="${seat}"${seat === mode.humanSeat ? " checked" : ""}>${seatName(seat)}</label>`).join("")}
           </div>
         </fieldset>
         <div class="seat-blocks">
           ${engineSeats.map((seat) => `
           <fieldset class="seat-block">
-            <legend>${seat === "black" ? "先手" : "後手"} (AI)</legend>
+            <legend>${seatName(seat)} (AI)</legend>
             <label class="field engine-field">
-              <span>評価関数</span>
+              <span>${tr({ ja: "評価関数", en: "Evaluation function" })}</span>
               <select id="${seat}-engine" class="engine-select" name="${seat}Engine"></select>
             </label>
             <div id="${seat}-seat-fields" class="seat-fields">
@@ -85,33 +89,33 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
           </fieldset>`).join("")}
         </div>
         <fieldset class="field time-settings">
-          <legend>時間方式</legend>
+          <legend>${tr({ ja: "時間方式", en: "Time control" })}</legend>
           <div class="seat-options">
-            <label><input type="radio" name="timeMode" value="movetime" checked>固定思考時間</label>
-            <label><input type="radio" name="timeMode" value="clock">持ち時間制</label>
+            <label><input type="radio" name="timeMode" value="movetime" checked>${tr({ ja: "固定思考時間", en: "Fixed time per move" })}</label>
+            <label><input type="radio" name="timeMode" value="clock">${tr({ ja: "持ち時間制", en: "Clock" })}</label>
           </div>
           <div id="clock-fields" hidden>
             <label class="field">
-              <span>持ち時間 <b>分</b></span>
+              <span>${tr({ ja: "持ち時間", en: "Main time" })} <b>${tr({ ja: "分", en: "minutes" })}</b></span>
               <input id="main-minutes" name="mainMinutes" type="number" min="0" step="1" inputmode="numeric" value="5" required>
               <small id="main-time-error" class="field-error"></small>
             </label>
             <label class="field">
-              <span>持ち時間 <b>秒</b></span>
+              <span>${tr({ ja: "持ち時間", en: "Main time" })} <b>${tr({ ja: "秒", en: "seconds" })}</b></span>
               <input id="main-seconds" name="mainSeconds" type="number" min="0" step="1" inputmode="numeric" value="0" required>
               <small class="field-error"></small>
             </label>
             <label class="field">
-              <span>秒読み <b>秒</b></span>
+              <span>${tr({ ja: "秒読み", en: "Byoyomi" })} <b>${tr({ ja: "秒", en: "seconds" })}</b></span>
               <input id="byoyomi-seconds" name="byoyomiSeconds" type="number" min="0" step="1" inputmode="numeric" value="10" required>
               <small id="byoyomi-error" class="field-error"></small>
             </label>
           </div>
         </fieldset>
         <div class="game-actions">
-          <button id="start-game" class="primary-button" type="submit" disabled>新規対局</button>
-          <button id="resign-game" class="secondary-button" type="button" disabled>投了</button>
-          <button id="stop-game" class="secondary-button" type="button" disabled>中止</button>
+          <button id="start-game" class="primary-button" type="submit" disabled>${tr({ ja: "新規対局", en: "New game" })}</button>
+          <button id="resign-game" class="secondary-button" type="button" disabled>${tr({ ja: "投了", en: "Resign" })}</button>
+          <button id="stop-game" class="secondary-button" type="button" disabled>${tr({ ja: "中止", en: "Abort" })}</button>
         </div>
       </form>
     </section>
@@ -121,7 +125,7 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
 function movetimeFieldTemplate(seat: Seat): string {
   return `
         <label class="field movetime-field">
-          <span>思考時間 <b>ms</b></span>
+          <span>${tr({ ja: "思考時間", en: "Time per move" })} <b>ms</b></span>
           <input id="${seat}-movetime" name="${seat}Movetime" type="number" min="1" step="1" inputmode="numeric" value="1000" required>
           <small id="${seat}-movetime-error" class="field-error"></small>
         </label>`;
@@ -134,7 +138,10 @@ export function createSettingsPanel(
   const engineSeats = engineSeatsFor(mode);
   for (const seat of engineSeats) {
     if (mode.assignment[seat] === undefined) {
-      throw new Error(`${seat}のエンジン割り当てがありません。`);
+      throw new Error(tr({
+        ja: `${seat}のエンジン割り当てがありません。`,
+        en: `No engine is assigned to ${seatName(seat)}.`,
+      }));
     }
     const select = queryElement<HTMLSelectElement>(`#${seat}-engine`, root);
     for (const name of mode.engineNames) {
@@ -215,7 +222,9 @@ export function createSettingsPanel(
       editPositionButton.addEventListener("click", () => edit(rules.read()));
     },
     setStartPosition(position): void {
-      positionSummary.textContent = isInitialStartPosition(position) ? "初期局面" : formatStartPosition(position);
+      positionSummary.textContent = isInitialStartPosition(position)
+        ? tr({ ja: "初期局面", en: "Initial position" })
+        : formatStartPosition(position);
       settingsErrorElement("startPosition", root).textContent = "";
     },
     setEditingPosition(editing): void {
@@ -233,7 +242,7 @@ export function createSettingsPanel(
           if (radio.disabled || !radio.checked) return;
           const seat = radio.value;
           if (seat !== "black" && seat !== "white") {
-            throw new Error(`手番が不正です: ${seat}`);
+            throw new Error(tr({ ja: `手番が不正です: ${seat}`, en: `Invalid side: ${seat}.` }));
           }
           changeHumanSeat(seat);
         });
@@ -296,7 +305,7 @@ function bindSettingsForm(
       for (const error of errors) {
         settingsErrorElement(error.field, root).textContent = error.message;
       }
-      status.textContent = "入力内容を確認してください。";
+      status.textContent = tr({ ja: "入力内容を確認してください。", en: "Check the values you entered." });
       status.classList.toggle("error", true);
       return;
     }
@@ -356,7 +365,7 @@ export function readTimeControl(
           .valueAsNumber * 1_000,
     };
   }
-  throw new Error(`時間方式が不正です: ${mode}`);
+  throw new Error(tr({ ja: `時間方式が不正です: ${mode}`, en: `Invalid time control: ${mode}.` }));
 }
 
 export function clearSettingsErrors(root: ParentNode): void {
@@ -397,7 +406,10 @@ export function settingsErrorElement(
   };
   const selector = selectors[field];
   if (selector === undefined) {
-    throw new Error(`未配置の設定エラー欄です: ${field}`);
+    throw new Error(tr({
+      ja: `未配置の設定エラー欄です: ${field}`,
+      en: `Missing settings error field: ${field}.`,
+    }));
   }
   return queryElement<HTMLElement>(selector, root);
 }
@@ -412,7 +424,10 @@ export function renderOptionalSettings(
     const container = queryElement<HTMLElement>(`#${seat}-seat-fields`, root);
     const seatSettings = settings.seats[seat];
     if (seatSettings.kind !== "engine") {
-      throw new Error(`${seat}のエンジン設定がありません。`);
+      throw new Error(tr({
+        ja: `${seat}のエンジン設定がありません。`,
+        en: `Missing engine settings for ${seatName(seat)}.`,
+      }));
     }
     for (const option of LIMITED_SPIN_OPTIONS) {
       const value = seatSettings[option.field];
@@ -420,8 +435,8 @@ export function renderOptionalSettings(
       const limit = limits[seat]?.[option.field];
       const id = `${seat}-${option.id}`;
       const caption = limit === undefined
-        ? "上限を取得中"
-        : `上限 ${limit}${option.unit === "" ? "" : ` ${option.unit}`}`;
+        ? tr({ ja: "上限を取得中", en: "Fetching maximum…" })
+        : `${tr({ ja: `上限 ${limit}`, en: `Max ${limit}` })}${option.unit === "" ? "" : ` ${option.unit}`}`;
       const existing = container.querySelector<HTMLInputElement>(`#${id}`);
       if (existing !== null) {
         if (limit === undefined) existing.removeAttribute("max");
@@ -449,7 +464,10 @@ export function renderOptionalSettings(
       label.append(input, limitText, error);
       if (option.field === "multiPv") {
         const hint = document.createElement("small");
-        hint.textContent = "2以上にすると、同じ持ち時間で読める深さが浅くなります。";
+        hint.textContent = tr({
+          ja: "2以上にすると、同じ持ち時間で読める深さが浅くなります。",
+          en: "Setting MultiPV to 2 or more reduces search depth for the same amount of time.",
+        });
         label.append(hint);
       }
       container.append(label);
@@ -462,7 +480,10 @@ export function renderOptionalSettings(
       input.id = `${seat}-ponder`;
       input.type = "checkbox";
       input.checked = seatSettings.ponder;
-      label.append(input, "相手の手番中に思考する（ponder）");
+      label.append(input, tr({
+        ja: "相手の手番中に思考する（ponder）",
+        en: "Think on the opponent's turn (ponder)",
+      }));
       group.append(label);
       container.append(group);
     }
@@ -475,12 +496,18 @@ export function initializeDeclaredSettings(
   engineSeats: readonly Seat[],
 ): void {
   if (settings.timeControl.kind !== "movetime") {
-    throw new Error("宣言設定の時間方式が固定思考時間ではありません。");
+    throw new Error(tr({
+      ja: "宣言設定の時間方式が固定思考時間ではありません。",
+      en: "The configured time control is not fixed time per move.",
+    }));
   }
   for (const seat of engineSeats) {
     const seatSettings = settings.seats[seat];
     if (seatSettings.kind !== "engine") {
-      throw new Error(`${seat}のエンジン設定がありません。`);
+      throw new Error(tr({
+        ja: `${seat}のエンジン設定がありません。`,
+        en: `Missing engine settings for ${seatName(seat)}.`,
+      }));
     }
     queryElement<HTMLInputElement>(`#${seat}-movetime`, root).value = String(
       settings.timeControl.movetimeMs[seat],

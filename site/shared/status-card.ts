@@ -1,4 +1,5 @@
 import { queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import { describeClock } from "./state";
 import { activityLabel, describeGame } from "./game-summary";
 import type { ClockSnapshot, GameSnapshot } from "./game";
@@ -33,27 +34,27 @@ export function statusCardTemplate(): string {
         <section class="card status-card" aria-labelledby="status-heading">
           <div class="section-heading compact-heading">
             <div>
-              <p class="section-kicker">対局状態</p>
-              <h2 id="status-heading">対局前</h2>
+              <p class="section-kicker">${tr({ ja: "対局状態", en: "Game status" })}</p>
+              <h2 id="status-heading">${describeGame(undefined).heading}</h2>
             </div>
-            <button id="copy-game" class="secondary-button" type="button">コピー</button>
+            <button id="copy-game" class="secondary-button" type="button">${tr({ ja: "コピー", en: "Copy" })}</button>
           </div>
           <div class="status-grid">
             <dl id="black-seat" class="status-seat">
-              <dt>先手</dt>
-              <dd id="black-engine-name" class="seat-name">未取得</dd>
+              <dt>${seatName("black")}</dt>
+              <dd id="black-engine-name" class="seat-name">${tr({ ja: "未取得", en: "Unknown" })}</dd>
               <dd id="black-activity" class="seat-activity"></dd>
               <dd id="black-clock" class="clock numeric"></dd>
             </dl>
             <dl id="white-seat" class="status-seat">
-              <dt>後手</dt>
-              <dd id="white-engine-name" class="seat-name">未取得</dd>
+              <dt>${seatName("white")}</dt>
+              <dd id="white-engine-name" class="seat-name">${tr({ ja: "未取得", en: "Unknown" })}</dd>
               <dd id="white-activity" class="seat-activity"></dd>
               <dd id="white-clock" class="clock numeric"></dd>
             </dl>
             <dl id="game-termination" class="status-termination" hidden>
-              <div><dt>結果</dt><dd id="game-result"></dd></div>
-              <div><dt>終局理由</dt><dd id="termination-reason"></dd></div>
+              <div><dt>${tr({ ja: "結果", en: "Result" })}</dt><dd id="game-result"></dd></div>
+              <div><dt>${tr({ ja: "終局理由", en: "Reason" })}</dt><dd id="termination-reason"></dd></div>
             </dl>
           </div>
           <p id="copy-status" class="inline-status" role="status"></p>
@@ -114,7 +115,10 @@ export function renderClocks(
   const descriptions = describeClock(clock, now);
   for (const seat of ["black", "white"] as const) {
     const description = descriptions[seat];
-    elements[seat].textContent = `${description.main} / 秒読み ${description.byoyomi}`;
+    elements[seat].textContent = tr({
+      ja: `${description.main} / 秒読み ${description.byoyomi}`,
+      en: `${description.main} / Byoyomi ${description.byoyomi}`,
+    });
     elements[seat].classList.toggle("running", clock.running?.seat === seat);
   }
 }
@@ -139,7 +143,7 @@ export function renderGameStatus(
     const pondering = snapshot?.phase === "playing" && snapshot.ponderingSeats.includes(seat);
     elements.activities[seat].textContent =
       activity !== undefined
-        ? `手番 · ${activityLabel(activity)}`
+        ? tr({ ja: `手番 · ${activityLabel(activity)}`, en: `Turn · ${activityLabel(activity)}` })
         : pondering ? activityLabel("pondering") : "";
     elements.seats[seat].classList.toggle("active", activity !== undefined);
   }
@@ -152,12 +156,17 @@ export function bindCopyButton(
   elements.copyButton.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(copyText());
-      elements.copyStatus.textContent =
-        "対局情報をクリップボードへコピーしました。";
+      elements.copyStatus.textContent = tr({
+        ja: "対局情報をクリップボードへコピーしました。",
+        en: "Game information copied to the clipboard.",
+      });
       elements.copyStatus.classList.toggle("error", false);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      elements.copyStatus.textContent = `コピーできませんでした: ${message}`;
+      elements.copyStatus.textContent = tr({
+        ja: `コピーできませんでした: ${message}`,
+        en: `Could not copy: ${message}`,
+      });
       elements.copyStatus.classList.toggle("error", true);
     }
   });

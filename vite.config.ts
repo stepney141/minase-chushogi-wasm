@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -28,5 +29,8 @@ export default defineConfig({
         preview: fileURLToPath(new URL("preview/index.html", site)),
       },
     },
+  },
+  test: {
+    setupFiles: [fileURLToPath(new URL("test/language-setup.ts", site))],
   },
 });

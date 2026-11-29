@@ -1,3 +1,4 @@
+import { seatName, tr } from "./i18n";
 import { parseRuleSet, serializeRuleSet } from "./rules";
 import {
   createSearchDisplay,
@@ -223,20 +224,26 @@ export class GameController {
       return;
     }
     if (seat !== this.#engineSeat) {
-      this.#fail(`${seat}の未割り当てのエンジンが起動しました。`);
+      this.#fail(tr({
+        ja: `${seat}の未割り当てのエンジンが起動しました。`,
+        en: `An engine started for the unassigned seat ${seat}.`,
+      }));
       return;
     }
     if (this.#phase !== "idle") {
-      this.#fail(`${seat}のWorkerが起動完了を重複して通知しました。`);
+      this.#fail(tr({
+        ja: `${seat}のWorkerが起動完了を重複して通知しました。`,
+        en: `The Worker for ${seat} reported that it was ready more than once.`,
+      }));
       return;
     }
     const engine = this.#engines[seat];
     if (!Number.isSafeInteger(maxHashMiB) || maxHashMiB < 1) {
-      this.#fail(`${seat}のメモリ上限が不正です。`);
+      this.#fail(tr({ ja: `${seat}のメモリ上限が不正です。`, en: `Invalid memory limit for ${seat}.` }));
       return;
     }
     if (!Number.isSafeInteger(maxThreads) || maxThreads < 1) {
-      this.#fail(`${seat}のスレッド上限が不正です。`);
+      this.#fail(tr({ ja: `${seat}のスレッド上限が不正です。`, en: `Invalid thread limit for ${seat}.` }));
       return;
     }
     engine.maxHashMiB = maxHashMiB;
@@ -249,12 +256,15 @@ export class GameController {
 
   startGame(settings: GameSettings, expectedStartBoard: string): void {
     if (this.#phase !== "ready" && this.#phase !== "finished") {
-      throw new Error("エンジンの初期化が完了していません。");
+      throw new Error(tr({ ja: "エンジンの初期化が完了していません。", en: "The engine has not finished initializing." }));
     }
     const seat = this.#engineSeat;
     const seatSettings = settings.seats[seat];
     if (seatSettings.kind !== "engine" || settings.seats[opposite(seat)].kind !== "human") {
-      throw new Error("対局設定の座席が現在の割り当てと一致しません。");
+      throw new Error(tr({
+        ja: "対局設定の座席が現在の割り当てと一致しません。",
+        en: "The seats in the game settings do not match the current assignment.",
+      }));
     }
     validateStartPosition(settings.startPosition);
     const errors = validateGameSettings(settings, {
@@ -307,7 +317,10 @@ export class GameController {
 
   receive(seat: Seat, line: string): void {
     if (seat !== this.#engineSeat) {
-      this.#fail(`${seat}から未割り当てのエンジン応答を受信しました。`);
+      this.#fail(tr({
+        ja: `${seat}から未割り当てのエンジン応答を受信しました。`,
+        en: `Received an engine response from the unassigned seat ${seat}.`,
+      }));
       return;
     }
     // Drain all replies from earlier games before accepting this game's readyok.
@@ -319,7 +332,10 @@ export class GameController {
       return;
     }
     if (line.length === 0 || line.includes("\r") || line.includes("\n")) {
-      this.#fail(`${seat}から不正なエンジン行を受信しました。`);
+      this.#fail(tr({
+        ja: `${seat}から不正なエンジン行を受信しました。`,
+        en: `Received an invalid engine line from ${seat}.`,
+      }));
       return;
     }
     if (line.startsWith("info string error:")) {
@@ -359,7 +375,10 @@ export class GameController {
         this.#receivePonderMoves(seat, line);
         break;
       case "awaiting-ponder-stop":
-        this.#fail(`${seat}から先読み停止中に予期しない行を受信しました: ${line}`);
+        this.#fail(tr({
+          ja: `${seat}から先読み停止中に予期しない行を受信しました: ${line}`,
+          en: `Unexpected line from ${seat} while stopping pondering: ${line}`,
+        }));
         break;
       case "searching":
         this.#receiveSearch(seat, line);
@@ -368,7 +387,10 @@ export class GameController {
       case "ready":
       case "starting":
       case "playing":
-        this.#fail(`${seat}から予期しないUSI行を受信しました: ${line}`);
+        this.#fail(tr({
+          ja: `${seat}から予期しないUSI行を受信しました: ${line}`,
+          en: `Unexpected USI line from ${seat}: ${line}`,
+        }));
         break;
       default:
         assertNever(this.#phase);
@@ -376,11 +398,14 @@ export class GameController {
   }
 
   cancel(): void {
-    this.#cancel("利用者による中止");
+    this.#cancel(tr({ ja: "利用者による中止", en: "Aborted by the user" }));
   }
 
   #rejectStart(seat: Seat, reason: string): void {
-    const message = `開始局面が拒否されました: ${seat}: ${reason}`;
+    const message = tr({
+      ja: `開始局面が拒否されました: ${seat}: ${reason}`,
+      en: `Start position rejected by ${seat}: ${reason}`,
+    });
     this.#observer.diagnostic(message);
     this.#cancel(message);
   }
@@ -419,11 +444,14 @@ export class GameController {
       this.#legalMoves === undefined ||
       !this.#legalMoves.has(move)
     ) {
-      throw new Error("現在の局面で受理できる人間の着手ではありません。");
+      throw new Error(tr({
+        ja: "現在の局面で受理できる人間の着手ではありません。",
+        en: "The human player cannot make that move in the current position.",
+      }));
     }
     const humanSeat = this.#activeSeat;
     if (humanSeat === undefined || humanSeat === this.#engineSeat) {
-      throw new Error("人間の手番がありません。");
+      throw new Error(tr({ ja: "人間の手番がありません。", en: "It is not the human player's turn." }));
     }
     if (this.#stopClock(humanSeat)) {
       return;
@@ -445,7 +473,7 @@ export class GameController {
       this.#phase !== "searching" &&
       this.#phase !== "awaiting-human-move"
     ) {
-      throw new Error("対局中でないため投了できません。");
+      throw new Error(tr({ ja: "対局中でないため投了できません。", en: "You cannot resign when no game is in progress." }));
     }
     this.#resignBy(opposite(this.#engineSeat));
   }
@@ -459,7 +487,7 @@ export class GameController {
     if (line.startsWith("id name ")) {
       const name = line.slice("id name ".length);
       if (name.length === 0) {
-        this.#fail(`${seat}のエンジン名が空です。`);
+        this.#fail(tr({ ja: `${seat}のエンジン名が空です。`, en: `The id name from ${seat} is empty.` }));
         return;
       }
       engine.name = name;
@@ -467,14 +495,17 @@ export class GameController {
     }
     if (line.startsWith("id author ")) {
       if (line.length === "id author ".length) {
-        this.#fail(`${seat}のauthorが空です。`);
+        this.#fail(tr({ ja: `${seat}のauthorが空です。`, en: `The author field from ${seat} is empty.` }));
       }
       return;
     }
     if (line.startsWith("option ")) {
       const option = parseOption(line);
       if (option === undefined) {
-        this.#fail(`${seat}のoption宣言が不正です: ${line}`);
+        this.#fail(tr({
+          ja: `${seat}のoption宣言が不正です: ${line}`,
+          en: `Invalid option declaration from ${seat}: ${line}`,
+        }));
         return;
       }
       engine.options.push(option);
@@ -482,7 +513,10 @@ export class GameController {
     }
     if (line === "usiok") {
       if (engine.name === undefined) {
-        this.#fail(`${seat}がid nameを返さずにusiokを返しました。`);
+        this.#fail(tr({
+          ja: `${seat}がid nameを返さずにusiokを返しました。`,
+          en: `${seat} returned usiok without first sending id name.`,
+        }));
         return;
       }
       engine.handshakeComplete = true;
@@ -490,13 +524,16 @@ export class GameController {
       this.#emit();
       return;
     }
-    this.#fail(`${seat}のUSI初期化応答が不正です: ${line}`);
+    this.#fail(tr({
+      ja: `${seat}のUSI初期化応答が不正です: ${line}`,
+      en: `Invalid USI initialization response from ${seat}: ${line}`,
+    }));
   }
 
   #receiveReady(seat: Seat, line: string): void {
     if (line.startsWith("info string ")) return;
     if (line !== "readyok") {
-      this.#fail(`${seat}の準備応答が不正です: ${line}`);
+      this.#fail(tr({ ja: `${seat}の準備応答が不正です: ${line}`, en: `Expected readyok from ${seat}, got: ${line}` }));
       return;
     }
     const position = this.#positionCommand([]);
@@ -510,7 +547,7 @@ export class GameController {
   #receiveStartState(seat: Seat, line: string): void {
     const state = parseState(line);
     if (state === undefined) {
-      this.#fail(`${seat}のstate応答が不正です: ${line}`);
+      this.#fail(tr({ ja: `${seat}のstate応答が不正です: ${line}`, en: `Invalid state response from ${seat}: ${line}` }));
       return;
     }
     const status = state.status;
@@ -522,7 +559,10 @@ export class GameController {
       return;
     }
     if (state.board !== this.#expectedStartBoard) {
-      this.#rejectStart(seat, `開始局面の盤面がエンジンの盤面と一致しません: ${state.board}`);
+      this.#rejectStart(seat, tr({
+        ja: `開始局面の盤面がエンジンの盤面と一致しません: ${state.board}`,
+        en: `The engine's board does not match the start position: ${state.board}`,
+      }));
       return;
     }
     this.#firstSeat = state.side;
@@ -533,7 +573,7 @@ export class GameController {
   #positionCommand(moves: readonly string[]): string {
     const settings = this.#settings;
     if (settings === undefined) {
-      throw new Error("game settings are missing during play");
+      throw new Error(tr({ ja: "game settings are missing during play", en: "Game settings are missing during play." }));
     }
     return formatPositionCommand(settings.startPosition, moves);
   }
@@ -541,7 +581,7 @@ export class GameController {
   #beginTurn(): void {
     const firstSeat = this.#firstSeat;
     if (firstSeat === undefined) {
-      throw new Error("開始局面の手番が未確定です。");
+      throw new Error(tr({ ja: "開始局面の手番が未確定です。", en: "The side to move in the start position is not yet known." }));
     }
     this.#activeSeat = this.#moves.length % 2 === 0 ? firstSeat : opposite(firstSeat);
     const ponder = this.#activeSeat === this.#engineSeat ? this.#ponder : undefined;
@@ -562,7 +602,7 @@ export class GameController {
   #receiveTurnState(seat: Seat, line: string): void {
     const state = parseState(line);
     if (state === undefined) {
-      this.#fail(`${seat}のstate応答が不正です: ${line}`);
+      this.#fail(tr({ ja: `${seat}のstate応答が不正です: ${line}`, en: `Invalid state response from ${seat}: ${line}` }));
       return;
     }
     this.#applyTurnState(state);
@@ -571,9 +611,10 @@ export class GameController {
   #applyTurnState(state: ParsedState): void {
     this.#phase = "awaiting-turn-state";
     if (state.side !== this.#activeSeat) {
-      this.#fail(
-        `stateの手番が棋譜と一致しません: 期待=${this.#activeSeat}, 実際=${state.side}`,
-      );
+      this.#fail(tr({
+        ja: `stateの手番が棋譜と一致しません: 期待=${this.#activeSeat}, 実際=${state.side}`,
+        en: `The side to move in state does not match the game record: expected ${this.#activeSeat}, got ${state.side}`,
+      }));
       return;
     }
 
@@ -582,7 +623,10 @@ export class GameController {
       if (this.#boardSnapshots.length === this.#moves.length - 1) {
         this.#boardSnapshots.push(state.board);
       } else if (this.#boardSnapshots.length !== this.#moves.length) {
-        this.#fail("棋譜と盤面スナップショットの数が一致しません。");
+        this.#fail(tr({
+          ja: "棋譜と盤面スナップショットの数が一致しません。",
+          en: "The board snapshot count does not match the game record.",
+        }));
         return;
       }
     }
@@ -600,7 +644,7 @@ export class GameController {
   #receiveMoves(seat: Seat, line: string): void {
     const moves = parseMoves(line);
     if (moves === undefined) {
-      this.#fail(`${seat}のmoves応答が不正です: ${line}`);
+      this.#fail(tr({ ja: `${seat}のmoves応答が不正です: ${line}`, en: `Invalid moves response from ${seat}: ${line}` }));
       return;
     }
     this.#useLegalMoves(moves);
@@ -611,7 +655,10 @@ export class GameController {
     const pending = this.#pendingPonder;
     if (pending !== undefined) {
       if (!this.#legalMoves.has(pending.move)) {
-        this.#observer.diagnostic(`ponder ${pending.move}は合法手に含まれないため先読みを省略します。`);
+        this.#observer.diagnostic(tr({
+          ja: `ponder ${pending.move}は合法手に含まれないため先読みを省略します。`,
+          en: `Skipping pondering because ponder ${pending.move} is not a legal move.`,
+        }));
         this.#pendingPonder = undefined;
         this.#startTurn();
         return;
@@ -627,7 +674,7 @@ export class GameController {
   #startTurn(): void {
     const activeSeat = this.#activeSeat;
     if (activeSeat === undefined) {
-      throw new Error("active seat is missing during play");
+      throw new Error(tr({ ja: "active seat is missing during play", en: "The side to move is missing during play." }));
     }
     if (activeSeat !== this.#engineSeat) {
       this.#phase = "awaiting-human-move";
@@ -638,7 +685,7 @@ export class GameController {
     this.#phase = "searching";
     const settings = this.#settings;
     if (settings === undefined) {
-      throw new Error("game settings are missing during play");
+      throw new Error(tr({ ja: "game settings are missing during play", en: "Game settings are missing during play." }));
     }
     const ponder = this.#ponder;
     this.#latestSearch = ponder?.search ?? createSearchDisplay();
@@ -657,13 +704,16 @@ export class GameController {
 
   #receiveSearch(seat: Seat, line: string): void {
     if (seat !== this.#activeSeat) {
-      this.#fail(`${seat}から手番側でない探索応答を受信しました。`);
+      this.#fail(tr({
+        ja: `${seat}から手番側でない探索応答を受信しました。`,
+        en: `Received a search response from ${seat}, which is not the side to move.`,
+      }));
       return;
     }
     if (line.startsWith("info ")) {
       const update = parseSearchInfo(line);
       if (update === undefined) {
-        this.#fail(`${seat}のinfo応答が不正です: ${line}`);
+        this.#fail(tr({ ja: `${seat}のinfo応答が不正です: ${line}`, en: `Invalid info response from ${seat}: ${line}` }));
       } else if (Object.keys(update).length > 0) {
         this.#latestSearch = updateSearchDisplay(this.#latestSearch, update);
         this.#observer.searchInfo(seat, update);
@@ -673,7 +723,7 @@ export class GameController {
 
     const response = parseBestmove(line);
     if (response === undefined) {
-      this.#fail(`${seat}のbestmove応答が不正です: ${line}`);
+      this.#fail(tr({ ja: `${seat}のbestmove応答が不正です: ${line}`, en: `Invalid bestmove response from ${seat}: ${line}` }));
       return;
     }
     const { move: bestmove, ponder } = response;
@@ -685,7 +735,10 @@ export class GameController {
       return;
     }
     if (bestmove === "win") {
-      this.#fail("bestmove winは対応する勝ち宣言規則がないため受理できません。");
+      this.#fail(tr({
+        ja: "bestmove winは対応する勝ち宣言規則がないため受理できません。",
+        en: "Cannot accept bestmove win because no rule allows this win declaration.",
+      }));
       return;
     }
     const seatSettings = this.#settings?.seats[seat];
@@ -699,7 +752,10 @@ export class GameController {
     const pending = this.#pendingPonder;
     const state = parseState(line);
     if (pending === undefined || state === undefined || state.side !== seat) {
-      this.#fail(`${seat}の先読み局面のstate応答が不正です: ${line}`);
+      this.#fail(tr({
+        ja: `${seat}の先読み局面のstate応答が不正です: ${line}`,
+        en: `Invalid state response from ${seat} for the pondering position: ${line}`,
+      }));
       return;
     }
     if (state.status.kind !== "ongoing") {
@@ -719,11 +775,17 @@ export class GameController {
     const pending = this.#pendingPonder;
     const moves = parseMoves(line);
     if (pending?.state === undefined || moves === undefined) {
-      this.#fail(`${seat}の先読み局面のmoves応答が不正です: ${line}`);
+      this.#fail(tr({
+        ja: `${seat}の先読み局面のmoves応答が不正です: ${line}`,
+        en: `Invalid moves response from ${seat} for the pondering position: ${line}`,
+      }));
       return;
     }
     const settings = this.#settings;
-    if (settings === undefined) throw new Error("game settings are missing during ponder");
+    if (settings === undefined) throw new Error(tr({
+      ja: "game settings are missing during ponder",
+      en: "Game settings are missing during pondering.",
+    }));
     this.#ponder = {
       move: pending.move,
       state: pending.state,
@@ -740,7 +802,10 @@ export class GameController {
     if (line.startsWith("info ")) {
       const update = parseSearchInfo(line);
       if (update === undefined) {
-        this.#fail(`${seat}の先読みinfo応答が不正です: ${line}`);
+        this.#fail(tr({
+          ja: `${seat}の先読みinfo応答が不正です: ${line}`,
+          en: `Invalid info response from ${seat} while pondering: ${line}`,
+        }));
       } else if (this.#phase !== "awaiting-ponder-stop" && Object.keys(update).length > 0) {
         ponder.search = updateSearchDisplay(ponder.search, update);
         this.#observer.searchInfo(seat, update);
@@ -753,7 +818,10 @@ export class GameController {
       this.#emit();
       return;
     }
-    this.#fail(`${seat}の先読み応答が不正です: ${line}`);
+    this.#fail(tr({
+      ja: `${seat}の先読み応答が不正です: ${line}`,
+      en: `Invalid pondering response from ${seat}: ${line}`,
+    }));
   }
 
   #clearPonder(): void {
@@ -770,7 +838,10 @@ export class GameController {
 
   #acceptBestmove(bestmove: string): void {
     if (this.#legalMoves === undefined || !this.#legalMoves.has(bestmove)) {
-      this.#fail(`bestmove ${bestmove}は直前のmoves応答に含まれていません。`);
+      this.#fail(tr({
+        ja: `bestmove ${bestmove}は直前のmoves応答に含まれていません。`,
+        en: `bestmove ${bestmove} was not in the previous moves response.`,
+      }));
       return;
     }
     this.#moves.push(bestmove);
@@ -796,7 +867,7 @@ export class GameController {
     this.#finishWithGameover({
       kind: "win",
       winner: opposite(seat),
-      reason: `${seat === "black" ? "先手" : "後手"}の投了`,
+      reason: tr({ ja: `${seatName(seat)}の投了`, en: `${seatName(seat)} resigned` }),
     });
   }
 
@@ -860,7 +931,7 @@ export class GameController {
     }
     const running = clock.running;
     if (running === undefined || running.seat !== seat) {
-      throw new Error(`${seat}の時計が動作していません。`);
+      throw new Error(tr({ ja: `${seat}の時計が動作していません。`, en: `The clock for ${seat} is not running.` }));
     }
     const elapsed = this.#now() - running.startedAt;
     if (elapsed >= clock.mainMs[seat] + clock.byoyomiMs) {
@@ -887,7 +958,7 @@ export class GameController {
     this.#finishWithGameover({
       kind: "win",
       winner: opposite(seat),
-      reason: seat === "black" ? "先手の時間切れ" : "後手の時間切れ",
+      reason: tr({ ja: `${seatName(seat)}の時間切れ`, en: `${seatName(seat)} ran out of time` }),
     });
   }
 
@@ -1087,5 +1158,5 @@ function opposite(seat: Seat): Seat {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`unreachable phase: ${String(value)}`);
+  throw new Error(tr({ ja: `unreachable phase: ${String(value)}`, en: `Unexpected game phase: ${String(value)}` }));
 }

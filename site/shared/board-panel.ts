@@ -1,5 +1,6 @@
 import { createBoardView } from "./board";
 import { queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import { createPositionEditor } from "./position-editor";
 import type { PositionEditor, PositionEditorOptions } from "./position-editor";
 import { flipBoardOrientation, getDisplayedPly, isViewingLivePosition } from "./state";
@@ -20,18 +21,18 @@ export function boardPanelTemplate(): string {
       <section class="board-panel" aria-labelledby="board-heading">
         <div class="section-heading compact-heading">
           <div>
-            <p class="section-kicker">盤面</p>
-            <h2 id="board-heading">中将棋 12×12</h2>
+            <p class="section-kicker">${tr({ ja: "盤面", en: "Board" })}</p>
+            <h2 id="board-heading">${tr({ ja: "中将棋 12×12", en: "Chu shogi 12×12" })}</h2>
           </div>
-          <button id="flip-board" class="secondary-button" type="button">盤を反転</button>
+          <button id="flip-board" class="secondary-button" type="button">${tr({ ja: "盤を反転", en: "Flip board" })}</button>
         </div>
         <div id="game-board-stage" class="board-stage">
-          <div id="board" aria-label="中将棋の盤面"></div>
+          <div id="board" aria-label="${tr({ ja: "中将棋の盤面", en: "Chu shogi board" })}"></div>
         </div>
         <div id="position-editor-slot" hidden></div>
         <div class="position-strip">
-          <span id="position-label">現在局面</span>
-          <span id="position-ply" class="numeric">0手目</span>
+          <span id="position-label">${tr({ ja: "現在局面", en: "Current position" })}</span>
+          <span id="position-ply" class="numeric">${tr({ ja: "0手目", en: "Move 0" })}</span>
         </div>
       </section>
   `;
@@ -62,10 +63,14 @@ export function createBoardPanel(
     currentOrientation = next;
     boardView.toggleOrientation();
     editor?.toggleOrientation();
-    flipButton.textContent = next === "black" ? "盤を反転" : "先手を手前に戻す";
+    flipButton.textContent = next === "black"
+      ? tr({ ja: "盤を反転", en: "Flip board" })
+      : tr({ ja: `${seatName("black")}を手前に戻す`, en: `Put ${seatName("black")} back at the bottom` });
   }
 
-  flipButton.textContent = orientation === "black" ? "盤を反転" : "先手を手前に戻す";
+  flipButton.textContent = orientation === "black"
+    ? tr({ ja: "盤を反転", en: "Flip board" })
+    : tr({ ja: `${seatName("black")}を手前に戻す`, en: `Put ${seatName("black")} back at the bottom` });
   return {
     boardView,
     bindBoardControls(): void {
@@ -92,13 +97,17 @@ export function createBoardPanel(
     render(kifu): void {
       positionPly.hidden = editor !== undefined;
       if (editor !== undefined) {
-        positionLabel.textContent = "開始局面を編集中";
+        positionLabel.textContent = tr({ ja: "開始局面を編集中", en: "Editing the start position" });
         return;
       }
-      positionPly.textContent = `${getDisplayedPly(kifu)}手目`;
+      const ply = getDisplayedPly(kifu);
+      positionPly.textContent = tr({ ja: `${ply}手目`, en: `Move ${ply}` });
       positionLabel.textContent = isViewingLivePosition(kifu)
-        ? "現在局面"
-        : "過去局面を閲覧中です。棋譜の『現在局面』で戻れます。";
+        ? tr({ ja: "現在局面", en: "Current position" })
+        : tr({
+          ja: "過去局面を閲覧中です。棋譜の『現在局面』で戻れます。",
+          en: "Viewing a past position. Select “Current position” in Moves to return.",
+        });
     },
   };
 }

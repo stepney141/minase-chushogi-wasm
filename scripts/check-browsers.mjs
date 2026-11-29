@@ -21,6 +21,8 @@ try {
   const path = pageName === "no-jspi" ? server.config.base : `${server.config.base}${pageName}/`;
   const url = new URL(path, `http://${host}:${port}`);
   if (query !== undefined) url.search = query;
+  // The no-jspi check reads the screen text in Japanese.
+  if (pageName === "no-jspi") url.searchParams.set("lang", "ja");
   const browser = await puppeteer.launch({
     browser: browserName,
     protocol: browserName === "firefox" ? "webDriverBiDi" : "cdp",

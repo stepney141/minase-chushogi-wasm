@@ -2,6 +2,7 @@ import config from "../../engine-config.json";
 import type { EngineRequest, EngineResponse, Evaluation } from "../../crates/engine/web/protocol";
 import { GameController } from "./game";
 import type { GameSnapshot } from "./game";
+import { tr } from "./i18n";
 import { appendConnectionLog, createConnectionLogs } from "./state";
 import type { ConnectionLogEntry, ConnectionLogs, SearchInfo, Seat } from "./types";
 
@@ -55,7 +56,10 @@ export function createWorkerSession(
 
   const controller = new GameController({
     send(_seat, line): void {
-      if (closed) throw new Error("終了したWorkerにUSI行は送信できません。");
+      if (closed) throw new Error(tr({
+        ja: "終了したWorkerにUSI行は送信できません。",
+        en: "Cannot send a USI line to a closed Worker.",
+      }));
       worker.postMessage({ type: "line", line });
       log("sent", line);
     },
@@ -66,7 +70,7 @@ export function createWorkerSession(
           handlers.connectionStateChanged(snapshot.terminationReason.split("\n", 1)[0], true);
         }
       } else if (snapshot.phase === "ready") {
-        handlers.connectionStateChanged("エンジン接続済み", false);
+        handlers.connectionStateChanged(tr({ ja: "エンジン接続済み", en: "Engine connected" }), false);
       }
       handlers.changed(snapshot);
     },
@@ -92,23 +96,32 @@ export function createWorkerSession(
         controller.engineFailed(data.message);
         break;
       case "quit":
-        controller.engineFailed("エンジンが終了しました。");
+        controller.engineFailed(tr({ ja: "エンジンが終了しました。", en: "The engine stopped." }));
         break;
       case "memory":
       case "polls":
-        controller.engineFailed(`Workerから予期しない通知を受信しました: ${data.type}`);
+        controller.engineFailed(tr({
+          ja: `Workerから予期しない通知を受信しました: ${data.type}`,
+          en: `Unexpected message from the Worker: ${data.type}`,
+        }));
         break;
     }
   };
   worker.onerror = (event): void => {
     if (closed) return;
     event.preventDefault();
-    controller.engineFailed(`エンジンの実行に失敗しました: ${event.message}`);
+    controller.engineFailed(tr({
+      ja: `エンジンの実行に失敗しました: ${event.message}`,
+      en: `The engine failed to run: ${event.message}`,
+    }));
   };
   worker.onmessageerror = (): void => {
-    if (!closed) controller.engineFailed("エンジンの応答を読み取れませんでした。");
+    if (!closed) controller.engineFailed(tr({
+      ja: "エンジンの応答を読み取れませんでした。",
+      en: "Could not read the engine response.",
+    }));
   };
-  handlers.connectionStateChanged("エンジンを読み込み中…", false);
+  handlers.connectionStateChanged(tr({ ja: "エンジンを読み込み中…", en: "Loading engine…" }), false);
   worker.postMessage({ type: "initialize", evaluation });
   return { controller, close };
 }

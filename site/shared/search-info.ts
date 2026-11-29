@@ -1,4 +1,5 @@
 import { formatOptionalNumber, queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import type { RecordedSearchView } from "./state";
 import type { SearchDisplay, SearchInfoBySeat, Seat } from "./types";
 
@@ -11,8 +12,8 @@ export function searchInfoTemplate(seats: readonly Seat[]): string {
         <section class="card" aria-labelledby="search-heading">
           <div class="section-heading compact-heading">
             <div>
-              <p id="search-kicker" class="section-kicker">最新値</p>
-              <h2 id="search-heading">探索情報</h2>
+              <p id="search-kicker" class="section-kicker">${tr({ ja: "最新値", en: "Latest values" })}</p>
+              <h2 id="search-heading">${tr({ ja: "探索情報", en: "Search information" })}</h2>
             </div>
           </div>
           <div class="search-columns${seats.length === 1 ? " single-seat" : ""}">
@@ -27,8 +28,8 @@ function searchSeatTemplate(seat: Seat): string {
   return `
             <section aria-labelledby="${seat}-search-heading">
               <h3 id="${seat}-search-heading">
-                <span class="seat-mark ${seat}-mark">${black ? "先" : "後"}</span>
-                ${black ? "先手" : "後手"}
+                <span class="seat-mark ${seat}-mark">${black ? tr({ ja: "先", en: "B" }) : tr({ ja: "後", en: "W" })}</span>
+                ${seatName(seat)}
                 <span id="${seat}-search-source" class="search-source" hidden></span>
               </h3>
               <div id="${seat}-search"></div>
@@ -47,12 +48,14 @@ export function createSearchInfo(
   }));
   return {
     render(searchInfo, recorded): void {
-      kicker.textContent = recorded === undefined ? "最新値" : `${recorded.ply}手目の局面`;
+      kicker.textContent = recorded === undefined
+        ? tr({ ja: "最新値", en: "Latest values" })
+        : tr({ ja: `${recorded.ply}手目の局面`, en: `Position at move ${recorded.ply}` });
       const displayed = recorded?.searchInfo ?? searchInfo;
       for (const { seat, container, source } of columns) {
         const ply = recorded?.sourcePly[seat];
         source.hidden = ply === undefined;
-        source.textContent = ply === undefined ? "" : `${ply}手目の探索`;
+        source.textContent = ply === undefined ? "" : tr({ ja: `${ply}手目の探索`, en: `Search at move ${ply}` });
         renderSeatSearch(container, displayed[seat]);
       }
     },
@@ -90,11 +93,11 @@ function renderSeatSearch(
   }
   const variations = document.createElement("ol");
   variations.className = "pv-list";
-  variations.setAttribute("aria-label", "読み筋");
+  variations.setAttribute("aria-label", tr({ ja: "読み筋", en: "Principal variations" }));
   for (const { rank, score, pv } of info.variations) {
     const row = document.createElement("li");
     row.value = rank;
-    row.textContent = `${score ?? "—"}　${pv}`;
+    row.textContent = tr({ ja: `${score ?? "—"}　${pv}`, en: `${score ?? "—"} ${pv}` });
     variations.append(row);
   }
   container.replaceChildren(list, variations);

@@ -1,4 +1,5 @@
 import { queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import type { ConnectionLogEntry, ConnectionLogs, Seat } from "./types";
 
 export interface ConnectionLogView {
@@ -9,8 +10,8 @@ export function logPanelTemplate(seats: readonly Seat[]): string {
   return `
     <details class="log-panel">
       <summary>
-        <span><small>通信記録</small>接続ログ</span>
-        <span id="log-count" class="numeric">${seats.map((seat) => `${seatLabel(seat)} 0行`).join(" / ")}</span>
+        <span><small>${tr({ ja: "通信記録", en: "Engine communication" })}</small>${tr({ ja: "接続ログ", en: "Connection log" })}</span>
+        <span id="log-count" class="numeric">${seats.map((seat) => `${seatName(seat)} ${tr({ ja: "0行", en: "0 lines" })}`).join(" / ")}</span>
       </summary>
       <div class="log-columns${seats.length === 1 ? " single-seat" : ""}">
         ${seats.map((seat) => logSeatTemplate(seat)).join("")}
@@ -22,7 +23,7 @@ export function logPanelTemplate(seats: readonly Seat[]): string {
 function logSeatTemplate(seat: Seat): string {
   return `
         <section aria-labelledby="${seat}-log-heading">
-          <h2 id="${seat}-log-heading">${seatLabel(seat)}エンジン</h2>
+          <h2 id="${seat}-log-heading">${tr({ ja: `${seatName(seat)}エンジン`, en: `${seatName(seat)} engine` })}</h2>
           <div id="${seat}-log" class="log-lines"></div>
         </section>`;
 }
@@ -54,12 +55,15 @@ export function renderConnectionLogs(
   for (const seat of seats) {
     const container = containers.get(seat);
     if (container === undefined) {
-      throw new Error(`${seat}の接続ログ欄がありません。`);
+      throw new Error(tr({ ja: `${seat}の接続ログ欄がありません。`, en: `Missing connection log for ${seatName(seat)}.` }));
     }
     renderSeatLog(container, logs[seat]);
   }
   count.textContent = seats
-    .map((seat) => `${seatLabel(seat)} ${logs[seat].length}行`)
+    .map((seat) => {
+      const lines = logs[seat].length;
+      return `${seatName(seat)} ${tr({ ja: `${lines}行`, en: `${lines} ${lines === 1 ? "line" : "lines"}` })}`;
+    })
     .join(" / ");
 }
 
@@ -71,7 +75,10 @@ export function renderSeatLog(
   if (entries.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = "接続後のエンジン通信を直近200行まで表示します。";
+    empty.textContent = tr({
+      ja: "接続後のエンジン通信を直近200行まで表示します。",
+      en: "Shows up to the last 200 lines of engine communication once connected.",
+    });
     container.append(empty);
     return;
   }
@@ -87,8 +94,4 @@ export function renderSeatLog(
     line.textContent = `${prefix} ${entry.line}`;
     container.append(line);
   }
-}
-
-function seatLabel(seat: Seat): string {
-  return seat === "black" ? "先手" : "後手";
 }

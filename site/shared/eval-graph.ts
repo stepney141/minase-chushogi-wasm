@@ -3,6 +3,7 @@ import type { ChartDataset, Plugin } from "chart.js";
 import { getRelativePosition } from "chart.js/helpers";
 
 import { numberFormatter, queryElement } from "./dom";
+import { seatName, tr } from "./i18n";
 import {
   EVAL_GRAPH_MIN_LIMIT,
   createEvalGraphPoints,
@@ -38,18 +39,21 @@ export function evalCardTemplate(): string {
       <div class="section-heading compact-heading">
         <div class="eval-heading-main">
           <div>
-            <p class="section-kicker">先手視点 cp</p>
-            <h2 id="eval-heading">評価値</h2>
+            <p class="section-kicker">${tr({ ja: `${seatName("black")}視点 cp`, en: `${seatName("black")}'s perspective (cp)` })}</p>
+            <h2 id="eval-heading">${tr({ ja: "評価値", en: "Evaluation" })}</h2>
           </div>
-          <div class="eval-legend" aria-label="評価値の系列">
-            <span><i class="eval-black-swatch" aria-hidden="true"></i>先手</span>
-            <span><i class="eval-white-swatch" aria-hidden="true"></i>後手</span>
+          <div class="eval-legend" aria-label="${tr({ ja: "評価値の系列", en: "Evaluation series" })}">
+            <span><i class="eval-black-swatch" aria-hidden="true"></i>${seatName("black")}</span>
+            <span><i class="eval-white-swatch" aria-hidden="true"></i>${seatName("white")}</span>
           </div>
         </div>
-        <p id="eval-selection" class="eval-selection numeric">0手目・評価値なし</p>
+        <p id="eval-selection" class="eval-selection numeric">${formatEvalGraphSelection([], 0)}</p>
       </div>
       <div id="eval-graph" class="eval-graph">
-        <canvas id="eval-chart" tabindex="0" aria-label="手数ごとの先手視点の評価値グラフ。左右矢印キーで局面を移動できます。"></canvas>
+        <canvas id="eval-chart" tabindex="0" aria-label="${tr({
+          ja: `手数ごとの${seatName("black")}視点の評価値グラフ。左右矢印キーで局面を移動できます。`,
+          en: `Evaluation by move from ${seatName("black")}'s perspective. Use the left and right arrow keys to move between positions.`,
+        })}"></canvas>
       </div>
     </section>
   `;
@@ -123,7 +127,10 @@ export function renderEvalGraph(
   selection.textContent = selectionText;
   canvas.setAttribute(
     "aria-label",
-    `手数ごとの先手視点の評価値グラフ。${selectionText}。左右矢印キーで局面を移動できます。`,
+    tr({
+      ja: `手数ごとの${seatName("black")}視点の評価値グラフ。${selectionText}。左右矢印キーで局面を移動できます。`,
+      en: `Evaluation by move from ${seatName("black")}'s perspective. ${selectionText}. Use the left and right arrow keys to move between positions.`,
+    }),
   );
 }
 
@@ -197,7 +204,7 @@ export function createEvalDatasets(
 ): readonly ChartDataset<"scatter">[] {
   return createEvalGraphSegments(points, totalPly, seat, limit, firstSeat).map(
     (data) => ({
-      label: seat === "black" ? "先手" : "後手",
+      label: seatName(seat),
       data: [...data],
       showLine: true,
       spanGaps: false,
@@ -255,7 +262,7 @@ export function createEvalScales(
       },
       title: {
         display: true,
-        text: "手数",
+        text: tr({ ja: "手数", en: "Move number" }),
         color: EVAL_TICK_COLOR,
         font: { weight: 650 },
       },
@@ -325,11 +332,14 @@ export function bindEvalGraphControls(
     }
     const xScale = evalChart.scales.x;
     if (xScale === undefined) {
-      throw new Error("評価値グラフの横軸がありません。");
+      throw new Error(tr({ ja: "評価値グラフの横軸がありません。", en: "The evaluation graph has no horizontal axis." }));
     }
     const clickedPly = xScale.getValueForPixel(x);
     if (clickedPly === undefined) {
-      throw new Error("評価値グラフのクリック位置を手数へ変換できません。");
+      throw new Error(tr({
+        ja: "評価値グラフのクリック位置を手数へ変換できません。",
+        en: "Could not determine the move number from the click on the evaluation graph.",
+      }));
     }
     const kifu = getKifu();
     const ply = nearestEvalGraphPly(clickedPly, kifu.entries.length);

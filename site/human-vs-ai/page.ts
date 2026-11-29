@@ -7,6 +7,7 @@ import { queryElement } from "../shared/dom";
 import { createEvalGraph, evalCardTemplate } from "../shared/eval-graph";
 import { describeGame } from "../shared/game-summary";
 import { createHeader, headerTemplate } from "../shared/header";
+import { tr } from "../shared/i18n";
 import { createKifuPanel, kifuTemplate } from "../shared/kifu-panel";
 import type { PositionDraft } from "../shared/position-editor";
 import { fetchPositionPreview } from "../shared/position-preview";
@@ -58,7 +59,7 @@ export function mountHumanVsAiPage(
   const availableEngineNames = engines.map((engine) => engine.name);
   const firstEngineName = availableEngineNames[0];
   if (firstEngineName === undefined) {
-    throw new Error("人間対AIにはUSIエンジンが必要です。");
+    throw new Error(tr({ ja: "人間対AIにはUSIエンジンが必要です。", en: "Human vs AI needs a USI engine." }));
   }
   let engineName = firstEngineName;
   let humanSeat: Seat = "black";
@@ -90,7 +91,7 @@ export function mountHumanVsAiPage(
     <div id="settings-slot"></div>
     <div class="workspace">
       ${boardPanelTemplate()}
-      <aside class="side-column" aria-label="対局情報">
+      <aside class="side-column" aria-label="${tr({ ja: "対局情報", en: "Game information" })}">
         ${statusCardTemplate()}
         <div id="search-slot"></div>
         ${kifuTemplate()}
@@ -193,11 +194,11 @@ export function mountHumanVsAiPage(
       settings = nextSettings;
       try {
         requireSession().controller.startGame(settings, startDraft.boardSfen.split(" ", 2).join(" "));
-        settingsPanel.setStatus("対局を開始しました。", false);
+        settingsPanel.setStatus(tr({ ja: "対局を開始しました。", en: "The game has started." }), false);
       } catch (error: unknown) {
         settings = previousSettings;
         const message = error instanceof Error ? error.message : String(error);
-        settingsPanel.setStatus(`対局を開始できません: ${message}`, true);
+        settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
       }
     });
     settingsPanel.bindGameControls(() => requireSession().controller.cancel());
@@ -238,7 +239,7 @@ export function mountHumanVsAiPage(
 
   function openSession(): void {
     const engine = engines.find(({ name }) => name === engineName);
-    if (engine === undefined) throw new Error(`評価関数が見つかりません: ${engineName}`);
+    if (engine === undefined) throw new Error(tr({ ja: `評価関数が見つかりません: ${engineName}`, en: `Evaluation function not found: ${engineName}` }));
     const version = ++sessionVersion;
     session = createWorkerSession(
       engineSeat,
@@ -325,12 +326,12 @@ export function mountHumanVsAiPage(
     engineNames = {
       black:
         humanSeat === "black"
-          ? "あなた"
-          : snapshot.engines[engineSeat].name ?? "未取得",
+          ? YOU
+          : snapshot.engines[engineSeat].name ?? UNKNOWN,
       white:
         humanSeat === "white"
-          ? "あなた"
-          : snapshot.engines[engineSeat].name ?? "未取得",
+          ? YOU
+          : snapshot.engines[engineSeat].name ?? UNKNOWN,
     };
     initializeDeclaredSettings(snapshot);
 
@@ -348,7 +349,10 @@ export function mountHumanVsAiPage(
       const move = snapshot.moves[index];
       const board = snapshot.boardSnapshots[index];
       if (move === undefined || board === undefined) {
-        throw new Error(`棋譜${kifu.loadedPlyCount + index + 1}手目の盤面スナップショットがありません。`);
+        throw new Error(tr({
+          ja: `棋譜${kifu.loadedPlyCount + index + 1}手目の盤面スナップショットがありません。`,
+          en: `No board snapshot for move ${kifu.loadedPlyCount + index + 1} of the game record.`,
+        }));
       }
       kifu = appendKifuEntry(kifu, move, board);
     }
@@ -382,6 +386,7 @@ export function mountHumanVsAiPage(
 
   function renderAll(resetScroll = false): void {
     settingsPanel.render(settings, gameSnapshot);
+    header.setLanguageSwitchEnabled(gameSnapshot?.phase !== "starting" && gameSnapshot?.phase !== "playing");
     statusCard.render({ engineNames, snapshot: gameSnapshot });
     if (isViewingLivePosition(kifu)) renderSearch();
     renderKifu(resetScroll);
@@ -424,16 +429,19 @@ export function mountHumanVsAiPage(
 
   function requireSession(): WorkerSession {
     if (session === undefined) {
-      throw new Error("エンジンのセッションがありません。");
+      throw new Error(tr({ ja: "エンジンのセッションがありません。", en: "No engine session." }));
     }
     return session;
   }
 }
 
+const YOU = tr({ ja: "あなた", en: "You" });
+const UNKNOWN = tr({ ja: "未取得", en: "Unknown" });
+
 function namesForSeats(humanSeat: Seat): Readonly<Record<Seat, string>> {
   return humanSeat === "black"
-    ? { black: "あなた", white: "未取得" }
-    : { black: "未取得", white: "あなた" };
+    ? { black: YOU, white: UNKNOWN }
+    : { black: UNKNOWN, white: YOU };
 }
 
 function opposite(seat: Seat): Seat {

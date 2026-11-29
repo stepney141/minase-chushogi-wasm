@@ -6,12 +6,46 @@ import pieceLicense from "./pieces/ryoko_1kanji/LICENSE.md?raw";
 
 import { queryElement } from "./shared/dom";
 import { fetchEngines } from "./shared/engines";
+import { language, tr } from "./shared/i18n";
 
 const INITIAL_RULE_SET = "L0,P0,R1,E0";
 declare const __APP_REVISION__: string;
 declare const __MINASE_VERSION__: string;
 
+document.documentElement.lang = language();
+document.title = tr({ ja: "minase 中将棋", en: "minase Chu Shogi" });
+
 const root = queryElement<HTMLDivElement>("#app");
+queryElement("#site-credits").innerHTML = `
+  <p>${tr({ ja: "Edge と Safari での対局の動作は未検証です。", en: "Playing on Edge and Safari is untested." })}</p>
+  <details>
+    <summary>${tr({ ja: "ソースとライセンス", en: "Source and licenses" })}</summary>
+    <p>${tr({
+      ja: `<a id="app-source">この版のソース</a>、<a id="minase-source">minase</a>（<a id="minase-crate">crates.io</a>）`,
+      en: `<a id="app-source">Source of this version</a>, <a id="minase-source">minase</a> (<a id="minase-crate">crates.io</a>)`,
+    })}</p>
+    <ul>
+      <li>${tr({ ja: "アプリ、minase エンジン、", en: "App, minase engine, " })}<a href="https://www.npmjs.com/package/shogiground/v/0.10.3">shogiground</a>${tr({ ja: "：", en: ": " })}<a id="app-license">GPL-3.0-or-later</a></li>
+      <li><details><summary>${tr({ ja: "minase-core：MIT", en: "minase-core: MIT" })}</summary><pre id="core-notice"></pre></details></li>
+      <li><details><summary>${tr({ ja: "Chart.js：MIT", en: "Chart.js: MIT" })}</summary><pre id="chart-notice"></pre></details></li>
+      <li>${tr({
+        ja: `A型 NNUE 評価ネット：stepney141、<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。
+        <a id="network-source">取得元（Hugging Face）</a>のリビジョン <code id="network-revision"></code> を、改変せずに配布しています。`,
+        en: `Type-A NNUE evaluation network: stepney141, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+        Revision <code id="network-revision"></code> from <a id="network-source">the original (Hugging Face)</a> is distributed unmodified.`,
+      })}</li>
+      <li>${tr({
+        ja: `駒画像「Ryoko 1-Kanji」：<a href="https://github.com/nexxogen">nexxogen</a>、<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>。
+        <a href="https://github.com/WandererXII/lishogi/blob/master/COPYING.md">Lishogi</a> から取得し、ファイル名を変更しています。
+        このライセンスは画像だけに適用されます。`,
+        en: `Piece images “Ryoko 1-Kanji”: <a href="https://github.com/nexxogen">nexxogen</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+        Taken from <a href="https://github.com/WandererXII/lishogi/blob/master/COPYING.md">Lishogi</a> with the file names changed.
+        This license applies only to the images.`,
+      })}
+        <details><summary>${tr({ ja: "駒画像のライセンス表示", en: "Piece image license notice" })}</summary><pre id="piece-notice"></pre></details></li>
+    </ul>
+  </details>`;
+
 const appSource = `https://github.com/stepney141/minase-chushogi-wasm`;
 queryElement<HTMLAnchorElement>("#app-source").href = `${appSource}/tree/${__APP_REVISION__}`;
 queryElement<HTMLAnchorElement>("#app-license").href = `${appSource}/blob/${__APP_REVISION__}/LICENSE`;
@@ -27,13 +61,22 @@ queryElement("#chart-notice").textContent = chartLicense;
 
 const wasm = globalThis.WebAssembly as typeof WebAssembly & { Suspending?: unknown; promising?: unknown };
 if (typeof wasm?.Suspending !== "function" || typeof wasm?.promising !== "function") {
-  root.innerHTML = `
+  root.innerHTML = tr({
+    ja: `
     <main id="unsupported-browser" class="app-shell">
       <h1>このブラウザでは対局できません</h1>
       <p>このブラウザは WebAssembly の JSPI に対応していません。</p>
       <p>Chrome（Android 版を含む）137 以降、Firefox 153 以降で開いてください。</p>
       <p>Edge 137 以降、Safari 27 以降（iOS 27 以降）も JSPI に対応していますが、対局の動作は未検証です。</p>
-    </main>`;
+    </main>`,
+    en: `
+    <main id="unsupported-browser" class="app-shell">
+      <h1>This browser cannot run the game</h1>
+      <p>This browser does not support WebAssembly JSPI.</p>
+      <p>Open this page in Chrome 137 or later (including Android) or Firefox 153 or later.</p>
+      <p>Edge 137 or later and Safari 27 or later (iOS 27 or later) also support JSPI, but playing on them is untested.</p>
+    </main>`,
+  });
 } else {
   void Promise.all([import("./human-vs-ai/page"), fetchEngines()]).then(([{ mountHumanVsAiPage }, engines]) => {
     mountHumanVsAiPage(root, engines, INITIAL_RULE_SET);
@@ -42,7 +85,7 @@ if (typeof wasm?.Suspending !== "function" || typeof wasm?.promising !== "functi
     const status = document.createElement("p");
     status.className = "app-shell";
     status.setAttribute("role", "alert");
-    status.textContent = `対局画面を開けません: ${message}`;
+    status.textContent = tr({ ja: `対局画面を開けません: ${message}`, en: `Cannot open the game screen: ${message}` });
     root.replaceChildren(status);
   });
 }

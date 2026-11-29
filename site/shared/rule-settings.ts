@@ -1,4 +1,5 @@
 import { queryElement } from "./dom";
+import { tr } from "./i18n";
 import {
   RULE_EXTRAS,
   RULE_GROUPS,
@@ -13,27 +14,30 @@ export function ruleSettingsTemplate(): string {
   return `
     <div class="rule-settings">
       <label class="field">
-        <span>規則プリセット</span>
+        <span>${tr({ ja: "規則プリセット", en: "Rule preset" })}</span>
         <select id="rule-preset" aria-describedby="rule-description rule-set-error">
-          <option value="" disabled selected>規則を選択してください</option>
+          <option value="" disabled selected>${tr({ ja: "規則を選択してください", en: "Select rules" })}</option>
           ${RULE_PRESETS.map((preset) => `<option value="${preset.id}">${preset.label}</option>`).join("")}
-          <option value="custom" disabled>カスタム</option>
+          <option value="custom" disabled>${tr({ ja: "カスタム", en: "Custom" })}</option>
         </select>
       </label>
       <p id="rule-description" class="rule-description"></p>
       <small id="rule-set-error" class="field-error" role="alert"></small>
       <details id="rule-details" hidden>
-        <summary>個別設定</summary>
-        <p class="rule-description">「足」は獅子を取った相手駒を取り返せる味方の利き、「王駒」は王将、玉将、太子を指します。</p>
+        <summary>${tr({ ja: "個別設定", en: "Individual settings" })}</summary>
+        <p class="rule-description">${tr({
+          ja: "「足」は獅子を取った相手駒を取り返せる味方の利き、「王駒」は王将、玉将、太子を指します。",
+          en: "A Lion is “protected” when a friendly piece could recapture the piece that captures it. “Royal piece” means a King or Crown Prince.",
+        })}</p>
         <fieldset id="rule-options" class="rule-options">
-          <legend>個別の規則</legend>
+          <legend>${tr({ ja: "個別の規則", en: "Individual rules" })}</legend>
           ${RULE_GROUPS.map(
             (group) => `
             <fieldset class="rule-group">
               <legend>${group.label}</legend>
               <label class="field">
-                <span>基本規則</span>
-                <select id="rule-${group.key}" aria-label="${group.label}の基本規則" aria-describedby="rule-${group.key}-description">
+                <span>${tr({ ja: "基本規則", en: "Base rule" })}</span>
+                <select id="rule-${group.key}" aria-label="${tr({ ja: `${group.label}の基本規則`, en: `${group.label} base rule` })}" aria-describedby="rule-${group.key}-description">
                   ${group.options.map((option) => `<option value="${option.value}">${option.label}</option>`).join("")}
                 </select>
               </label>
@@ -53,9 +57,12 @@ export function ruleSettingsTemplate(): string {
           `,
           ).join("")}
         </fieldset>
-        <p class="rule-description">規則の参考資料：<a href="https://www.chushogi-renmei.com/kouza/rule2007.htm" target="_blank" rel="noreferrer">中将棋連盟の競技規則</a>、<a href="https://lishogi.org/variant/chushogi" target="_blank" rel="noreferrer">Lishogiの規則説明</a>。</p>
+        <p class="rule-description">${tr({
+          ja: "規則の参考資料：<a href=\"https://www.chushogi-renmei.com/kouza/rule2007.htm\" target=\"_blank\" rel=\"noreferrer\">中将棋連盟の競技規則</a>、<a href=\"https://lishogi.org/variant/chushogi\" target=\"_blank\" rel=\"noreferrer\">Lishogiの規則説明</a>。",
+          en: "References: <a href=\"https://www.chushogi-renmei.com/kouza/rule2007.htm\" target=\"_blank\" rel=\"noreferrer\">Japan Chu Shogi Association competition rules</a> (Japanese), <a href=\"https://lishogi.org/variant/chushogi\" target=\"_blank\" rel=\"noreferrer\">Lishogi's rules</a>.",
+        })}</p>
       </details>
-      <p class="rule-code"><span>規則コード</span> <output id="rule-set" aria-live="polite"></output></p>
+      <p class="rule-code"><span>${tr({ ja: "規則コード", en: "Rule code" })}</span> <output id="rule-set" aria-live="polite"></output></p>
     </div>
   `;
 }
@@ -84,7 +91,7 @@ export function createRuleSettings(root: ParentNode, changed: () => void) {
     presetInput.value = preset === undefined ? "custom" : preset.id;
     description.textContent =
       preset === undefined
-        ? "個別に選択した規則を使います。"
+        ? tr({ ja: "個別に選択した規則を使います。", en: "Uses the individually selected rules." })
         : preset.description;
     output.value = serializeRuleSet(selection);
     for (const group of RULE_GROUPS) {
@@ -94,7 +101,7 @@ export function createRuleSettings(root: ParentNode, changed: () => void) {
         (candidate) => candidate.value === value,
       );
       if (option === undefined) {
-        throw new Error(`規則の選択肢がありません: ${value}`);
+        throw new Error(tr({ ja: `規則の選択肢がありません: ${value}`, en: `No such rule option: ${value}` }));
       }
       queryElement<HTMLElement>(
         `#rule-${group.key}-description`,
@@ -120,7 +127,7 @@ export function createRuleSettings(root: ParentNode, changed: () => void) {
       (candidate) => candidate.id === presetInput.value,
     );
     if (preset === undefined) {
-      throw new Error(`規則プリセットがありません: ${presetInput.value}`);
+      throw new Error(tr({ ja: `規則プリセットがありません: ${presetInput.value}`, en: `No such rule preset: ${presetInput.value}` }));
     }
     select(parseRuleSet(preset.code));
   });
@@ -149,15 +156,13 @@ export function createRuleSettings(root: ParentNode, changed: () => void) {
     initialize(value: string): void {
       try {
         if (value === "") {
-          throw new Error(
-            "規則の初期値が未設定です。",
-          );
+          throw new Error(tr({ ja: "規則の初期値が未設定です。", en: "The initial rules are not set." }));
         }
         select(parseRuleSet(value));
       } catch (cause: unknown) {
         selection = undefined;
         const message = cause instanceof Error ? cause.message : String(cause);
-        error.textContent = `${message} プリセットを選択してください。`;
+        error.textContent = tr({ ja: `${message} プリセットを選択してください。`, en: `${message} Select a preset.` });
         update();
         changed();
       }

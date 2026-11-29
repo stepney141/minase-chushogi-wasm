@@ -716,7 +716,10 @@ try {
     ] : [],
   });
   try {
-    const report = await run(browser, url, options);
+    // The checks read the screen text in Japanese.
+    const japaneseUrl = new URL(url);
+    japaneseUrl.searchParams.set("lang", "ja");
+    const report = await run(browser, japaneseUrl, options);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.pass ? 0 : 1;
   } finally {

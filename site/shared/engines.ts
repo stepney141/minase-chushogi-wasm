@@ -1,4 +1,5 @@
 import type { Evaluation } from "../../crates/engine/web/protocol";
+import { tr } from "./i18n";
 import type { Seat } from "./types";
 
 export interface EngineEntry {
@@ -11,7 +12,7 @@ export type EngineAssignment = Readonly<Partial<Record<Seat, string>>>;
 
 export async function fetchEngines(): Promise<EngineEntry[]> {
   return [
-    { name: "A型NNUE", protocol: "usi", evaluation: "nnue" },
-    { name: "PST＋FM", protocol: "usi", evaluation: "pst" },
+    { name: tr({ ja: "A型NNUE", en: "Type-A NNUE" }), protocol: "usi", evaluation: "nnue" },
+    { name: tr({ ja: "PST＋FM", en: "PST+FM" }), protocol: "usi", evaluation: "pst" },
   ];
 }

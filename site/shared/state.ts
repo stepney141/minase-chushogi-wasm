@@ -1,3 +1,4 @@
+import { seatName, tr } from "./i18n";
 import { SEATS } from "./types";
 import type { EngineAssignment } from "./engines";
 import type {
@@ -61,11 +62,11 @@ export const USI_HASH: LimitedSpinOption = {
   id: "usi-hash",
   engineLimitKey: "maxHashMiB",
   unit: "MiB",
-  limitLabel: "メモリ上限",
+  limitLabel: tr({ ja: "メモリ上限", en: "memory limit" }),
 };
 export const LIMITED_SPIN_OPTIONS: readonly LimitedSpinOption[] = [
   USI_HASH,
-  { name: "MultiPV", field: "multiPv", id: "multipv", unit: "", limitLabel: "読み筋の本数の上限" },
+  { name: "MultiPV", field: "multiPv", id: "multipv", unit: "", limitLabel: tr({ ja: "読み筋の本数の上限", en: "PV count limit" }) },
 ];
 
 export interface SeatInputs {
@@ -156,7 +157,7 @@ export function declaredSettingsDefaults(
   seat: Seat,
 ): GameSettings {
   if (engine.initialRules === undefined) {
-    throw new Error("規則の初期値が未設定です。");
+    throw new Error(tr({ ja: "規則の初期値が未設定です。", en: "The default rules are not set." }));
   }
   const defaults: Partial<Record<SpinField, number>> = {};
   for (const option of LIMITED_SPIN_OPTIONS) {
@@ -167,7 +168,10 @@ export function declaredSettingsDefaults(
       const limit = effectiveOptionLimit(engine, option);
       if (limit === undefined) {
         if (option.engineLimitKey === undefined) continue;
-        throw new Error(`${seat}の${option.limitLabel}がありません。`);
+        throw new Error(tr({
+          ja: `${seat}の${option.limitLabel}がありません。`,
+          en: `The ${option.limitLabel} for ${seatName(seat)} is missing.`,
+        }));
       }
       defaults[option.field] = Math.min(parsed, limit);
     }
@@ -208,7 +212,10 @@ export function effectiveOptionLimit(
   if (declaredMax === undefined) return engineLimit;
   const maximum = Number(declaredMax);
   if (!Number.isSafeInteger(maximum) || maximum < 1) {
-    throw new Error(`${option.name}の宣言上限が不正です。`);
+    throw new Error(tr({
+      ja: `${option.name}の宣言上限が不正です。`,
+      en: `The declared maximum for ${option.name} is invalid.`,
+    }));
   }
   return engineLimit === undefined ? maximum : Math.min(engineLimit, maximum);
 }
@@ -243,12 +250,12 @@ export function validateGameSettings(
     if (seatSettings.kind === "human") {
       continue;
     }
-    const label = seat === "black" ? "先手" : "後手";
+    const label = seatName(seat);
     if (settings.timeControl.kind === "movetime") {
       validatePositiveInteger(
         settings.timeControl.movetimeMs[seat],
         `${seat}.movetimeMs`,
-        `${label}のmovetime`,
+        tr({ ja: `${label}のmovetime`, en: `${label}'s movetime` }),
         errors,
       );
     }
@@ -258,12 +265,21 @@ export function validateGameSettings(
       const limit = limits[seat]?.[option.field];
       const field = `${seat}.${option.field}` as const;
       if (!Number.isSafeInteger(value) || value < 1) {
-        errors.push({ field, message: `${label}の${option.name}は1以上の安全な整数で入力してください。` });
+        errors.push({ field, message: tr({
+          ja: `${label}の${option.name}は1以上の安全な整数で入力してください。`,
+          en: `${label}'s ${option.name} must be a safe integer of at least 1.`,
+        }) });
       } else if (limit === undefined) {
-        errors.push({ field, message: `${label}の${option.limitLabel}が未取得です。` });
+        errors.push({ field, message: tr({
+          ja: `${label}の${option.limitLabel}が未取得です。`,
+          en: `The ${option.limitLabel} for ${label} has not yet been received.`,
+        }) });
       } else if (value > limit) {
         const unit = option.unit === "" ? "" : ` ${option.unit}`;
-        errors.push({ field, message: `${label}の${option.name}は${limit}${unit}以下で入力してください。` });
+        errors.push({ field, message: tr({
+          ja: `${label}の${option.name}は${limit}${unit}以下で入力してください。`,
+          en: `${label}'s ${option.name} must be at most ${limit}${unit}.`,
+        }) });
       }
     }
   }
@@ -272,13 +288,13 @@ export function validateGameSettings(
     validateNonNegativeInteger(
       settings.timeControl.mainTimeMs,
       "mainTimeMs",
-      "持ち時間",
+      tr({ ja: "持ち時間", en: "Main time" }),
       errors,
     );
     validateNonNegativeInteger(
       settings.timeControl.byoyomiMs,
       "byoyomiMs",
-      "秒読み",
+      tr({ ja: "秒読み", en: "Byoyomi" }),
       errors,
     );
     if (
@@ -287,7 +303,10 @@ export function validateGameSettings(
     ) {
       errors.push({
         field: "byoyomiMs",
-        message: "持ち時間と秒読みの両方を0にすることはできません。",
+        message: tr({
+          ja: "持ち時間と秒読みの両方を0にすることはできません。",
+          en: "Main time and byoyomi cannot both be zero.",
+        }),
       });
     }
   }
@@ -304,7 +323,7 @@ function validateNonNegativeInteger(
   if (!Number.isInteger(value) || value < 0) {
     errors.push({
       field,
-      message: `${label}は0以上の整数で入力してください。`,
+      message: tr({ ja: `${label}は0以上の整数で入力してください。`, en: `${label} must be a non-negative integer.` }),
     });
   }
 }
@@ -318,7 +337,7 @@ function validatePositiveInteger(
   if (!Number.isInteger(value) || value <= 0) {
     errors.push({
       field,
-      message: `${label}は正の整数で入力してください。`,
+      message: tr({ ja: `${label}は正の整数で入力してください。`, en: `${label} must be a positive integer.` }),
     });
   }
 }
@@ -367,7 +386,7 @@ export function createEvalGraphPoints(
     }
     const match = /^(cp|mate) ([+-]?\d+)$/.exec(score);
     if (match === null) {
-      throw new Error(`評価値の形式が不正です: ${score}`);
+      throw new Error(tr({ ja: `評価値の形式が不正です: ${score}`, en: `Invalid evaluation format: ${score}` }));
     }
     const kind = match[1];
     const scoreText = match[2];
@@ -376,7 +395,7 @@ export function createEvalGraphPoints(
       scoreText === undefined ||
       (kind === "cp" && scoreText.startsWith("+"))
     ) {
-      throw new Error(`評価値の形式が不正です: ${score}`);
+      throw new Error(tr({ ja: `評価値の形式が不正です: ${score}`, en: `Invalid evaluation format: ${score}` }));
     }
     const scoreValue = Number(scoreText);
     const seat = index % 2 === 0 ? firstSeat : firstSeat === "black" ? "white" : "black";
@@ -479,8 +498,11 @@ export function formatEvalGraphSelection(
 ): string {
   const point = points.find(({ ply }) => ply === selectedPly);
   return point === undefined
-    ? `${selectedPly}手目・評価値なし`
-    : `${selectedPly}手目・${point.seat === "black" ? "先手" : "後手"}・${point.display}`;
+    ? tr({ ja: `${selectedPly}手目・評価値なし`, en: `Move ${selectedPly} · No evaluation` })
+    : tr({
+        ja: `${selectedPly}手目・${seatName(point.seat)}・${point.display}`,
+        en: `Move ${selectedPly} · ${seatName(point.seat)} · ${point.display}`,
+      });
 }
 
 export function createConnectionLogs(): ConnectionLogs {
@@ -516,7 +538,10 @@ export function createKifuFromStartPosition(
 ): KifuState {
   const { baseSfen, moves } = startPosition;
   if (moves.length !== boards.length) {
-    throw new Error("読み込んだ着手と盤面の数が一致しません。");
+    throw new Error(tr({
+      ja: "読み込んだ着手と盤面の数が一致しません。",
+      en: "The numbers of loaded moves and board positions do not match.",
+    }));
   }
   const initial = createKifuState(baseSfen);
   if (moves.length === 0) return initial;
@@ -541,7 +566,10 @@ export function appendKifuEntry(
 export function getKifuFirstSeat(kifu: KifuState): Seat {
   const turn = kifu.initialBoardSfen.split(" ", 2)[1];
   if (turn !== "b" && turn !== "w") {
-    throw new Error(`起点の手番が不正です: ${kifu.initialBoardSfen}`);
+    throw new Error(tr({
+      ja: `起点の手番が不正です: ${kifu.initialBoardSfen}`,
+      en: `Invalid side to move for the start position: ${kifu.initialBoardSfen}`,
+    }));
   }
   return turn === "b" ? "black" : "white";
 }
@@ -568,7 +596,7 @@ export function viewRecordedSearches(
   for (let q = ply; q >= ply - 1 && q > kifu.loadedPlyCount; q -= 1) {
     const search = searches[q - kifu.loadedPlyCount - 1];
     if (search === undefined) {
-      throw new Error(`missing search record for ply ${q}`);
+      throw new Error(tr({ ja: `missing search record for ply ${q}`, en: `Missing search record for move ${q}.` }));
     }
     const seat = q % 2 === 1 ? firstSeat : secondSeat;
     searchInfo[seat] = search;
@@ -617,7 +645,10 @@ export function getDisplayedBoardSfen(current: KifuState): string {
 
   const entry = current.entries[displayedPly - 1];
   if (entry === undefined) {
-    throw new Error(`missing board snapshot for ply ${displayedPly}`);
+    throw new Error(tr({
+      ja: `missing board snapshot for ply ${displayedPly}`,
+      en: `Missing board snapshot for move ${displayedPly}.`,
+    }));
   }
 
   return entry.boardSfen;
@@ -658,7 +689,7 @@ export function formatGoCommand(
     return `go movetime ${timeControl.movetimeMs[seat]}`;
   }
   if (mainMs === undefined) {
-    throw new Error("clock main time is required");
+    throw new Error(tr({ ja: "clock main time is required", en: "Main time is required for the clock." }));
   }
   return `go btime ${mainMs.black} wtime ${mainMs.white} byoyomi ${timeControl.byoyomiMs}`;
 }
@@ -694,10 +725,16 @@ export function describeClock(
 export function formatGameCopyText(data: GameCopyData): string {
   return [
     `RuleSet: ${data.ruleSet}`,
-    `先手: ${data.engineNames.black}`,
-    `後手: ${data.engineNames.white}`,
-    `結果: ${data.summary.termination?.result ?? data.summary.heading}`,
-    `終局理由: ${data.summary.termination?.reason ?? "未確定"}`,
+    `${seatName("black")}: ${data.engineNames.black}`,
+    `${seatName("white")}: ${data.engineNames.white}`,
+    tr({
+      ja: `結果: ${data.summary.termination?.result ?? data.summary.heading}`,
+      en: `Result: ${data.summary.termination?.result ?? data.summary.heading}`,
+    }),
+    tr({
+      ja: `終局理由: ${data.summary.termination?.reason ?? "未確定"}`,
+      en: `Reason: ${data.summary.termination?.reason ?? "Undecided"}`,
+    }),
     formatPositionCommand(data.startPosition, data.moves),
   ].join("\n");
 }

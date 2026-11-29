@@ -7,6 +7,11 @@
 Linux 版と Android 版の Chrome は 137 以降、Linux 版の Firefox は 153 以降に対応します。
 Edge 137 以降と Safari 27 以降（iOS 27 以降）も JSPI に対応しますが、対局の動作は未検証です。
 
+対局画面は日本語と英語で表示できます。
+URL の引数 `lang=ja` または `lang=en` で言語を指定でき、指定がない場合はブラウザの優先言語のうち最初に対応するものを使い、どちらにも当たらなければ英語にします。
+見出しの横のボタンで切り替えるとページを読み込み直すため、対局中は切り替えられません。
+`/script/`、`/deep/`、`/preview/` の確認用ページは日本語だけです。
+
 人間対 AI の画面と規則照会は [minase-gui の `dc03a6c`](https://github.com/stepney141/minase-gui/tree/dc03a6c52bcc2013718c8cfa150ba2613426946f) から移植しました。
 以後の minase-gui の変更は自動では同期しません。
 
@@ -70,7 +75,7 @@ Chrome の `no-jspi` は JSPI だけを無効にできないため、WebAssembly
 
 ### 対局の E2E 確認
 
-ビルド後に `npm run --silent e2e:play` を実行すると、プレビューで配信した対局画面を開き、設定欄と盤を操作して本物の wasm と対局します。
+ビルド後に `npm run --silent e2e:play` を実行すると、プレビューで配信した対局画面を `lang=ja` で開き、設定欄と盤を操作して本物の wasm と対局します。
 人間側は盤に表示された合法な移動先から、シード付きの乱数で着手を選びます。
 
 ```sh

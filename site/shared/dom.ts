@@ -1,3 +1,5 @@
+import { tr } from "./i18n";
+
 export const numberFormatter = new Intl.NumberFormat("ja-JP");
 
 export function queryElement<T extends Element>(
@@ -6,7 +8,7 @@ export function queryElement<T extends Element>(
 ): T {
   const element = root.querySelector<T>(selector);
   if (element === null) {
-    throw new Error(`必要な画面要素がありません: ${selector}`);
+    throw new Error(tr({ ja: `必要な画面要素がありません: ${selector}`, en: `Missing required page element: ${selector}` }));
   }
   return element;
 }
