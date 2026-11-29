@@ -9,15 +9,15 @@ const appRevision = process.env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", 
   encoding: "utf8",
 }).trim();
 const cargo = readFileSync(new URL("./Cargo.toml", import.meta.url), "utf8");
-const minaseRevision = /^minase = \{[^\n]*\brev = "([0-9a-f]{40})"/m.exec(cargo)?.[1];
-if (minaseRevision === undefined) throw new Error("Cargo.toml does not pin a minase git revision");
+const minaseVersion = /^minase = \{[^}\n]*\bversion = "=(\d+\.\d+\.\d+)"/m.exec(cargo)?.[1];
+if (minaseVersion === undefined) throw new Error("Cargo.toml does not pin an exact minase release version");
 
 export default defineConfig({
   root: fileURLToPath(site),
   base: "/minase-chushogi-wasm/",
   define: {
     __APP_REVISION__: JSON.stringify(appRevision),
-    __MINASE_REVISION__: JSON.stringify(minaseRevision),
+    __MINASE_VERSION__: JSON.stringify(minaseVersion),
   },
   build: {
     rolldownOptions: {

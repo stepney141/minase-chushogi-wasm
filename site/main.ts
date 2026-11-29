@@ -9,15 +9,16 @@ import { fetchEngines } from "./shared/engines";
 
 const INITIAL_RULE_SET = "L0,P0,R1,E0";
 declare const __APP_REVISION__: string;
-declare const __MINASE_REVISION__: string;
+declare const __MINASE_VERSION__: string;
 
 const root = queryElement<HTMLDivElement>("#app");
 const appSource = `https://github.com/stepney141/minase-chushogi-wasm`;
 queryElement<HTMLAnchorElement>("#app-source").href = `${appSource}/tree/${__APP_REVISION__}`;
 queryElement<HTMLAnchorElement>("#app-license").href = `${appSource}/blob/${__APP_REVISION__}/LICENSE`;
 const minaseSource = queryElement<HTMLAnchorElement>("#minase-source");
-minaseSource.href = `https://github.com/stepney141/minase/tree/${__MINASE_REVISION__}`;
-minaseSource.textContent = `minase (${__MINASE_REVISION__.slice(0, 12)})`;
+minaseSource.href = `https://github.com/stepney141/minase/tree/v${__MINASE_VERSION__}`;
+minaseSource.textContent = `minase ${__MINASE_VERSION__}`;
+queryElement<HTMLAnchorElement>("#minase-crate").href = `https://crates.io/crates/minase/${__MINASE_VERSION__}`;
 queryElement<HTMLAnchorElement>("#network-source").href = net.url;
 queryElement("#network-revision").textContent = new URL(net.url).pathname.split("/")[4];
 queryElement("#piece-notice").textContent = pieceLicense;

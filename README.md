@@ -1,6 +1,6 @@
 # minase 中将棋
 
-中将棋エンジン [minase](https://github.com/stepney141/minase) を WebAssembly にコンパイルし、ブラウザ内だけで動かす中将棋の対局アプリです。
+中将棋エンジン [minase 3.2.0](https://github.com/stepney141/minase/tree/v3.2.0)（[crates.io](https://crates.io/crates/minase/3.2.0)）を WebAssembly にコンパイルし、ブラウザ内だけで動かす中将棋の対局アプリです。
 現在開発中で、[GitHub Pages](https://stepney141.net/minase-chushogi-wasm/) で準備中のページを公開します。
 
 対局には WebAssembly の JSPI に対応するブラウザが必要です。
