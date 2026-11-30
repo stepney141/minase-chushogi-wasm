@@ -80,12 +80,16 @@
   padding: 5px 8px;
   border: 1px solid transparent;
   border-radius: 4px;
+  color: #4a443c;
+  font-weight: 600;
   text-align: center;
 }
 
 .input-segments input:checked + span {
+  border-color: var(--selected-border);
   background: var(--selected);
   color: var(--selected-text);
+  font-weight: 650;
 }
 
 .input-segments input:focus-visible + span {
@@ -136,10 +140,6 @@
 #settings-status:empty,
 .settings-dialog .field-error:empty {
   display: none;
-}
-
-.settings-form .game-actions {
-  flex-wrap: wrap;
 }
 
 .settings-dialog-header {
