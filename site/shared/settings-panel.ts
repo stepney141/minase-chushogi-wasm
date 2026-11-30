@@ -1,9 +1,9 @@
 import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
 import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
+import { createRuleSettings, ruleSettingsTemplate } from "@stepney141/minase-chushogi-ui/rule-settings-view";
 import { SEATS, type Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { formatStartPosition, isInitialStartPosition, type StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
-import { createRuleSettings, ruleSettingsTemplate } from "./rule-settings";
 import { DEFAULT_MOVETIME_MS, effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
 import type { EngineAssignment } from "./engines";
 import type { SeatInputs } from "./state";
@@ -22,8 +22,15 @@ export interface SettingsPanelMode {
   readonly assignment: EngineAssignment;
 }
 
+export interface SettingsDraft {
+  readonly rules: string | undefined;
+  readonly clock: readonly [minutes: string, seconds: string, byoyomi: string];
+  readonly open: boolean;
+}
+
 export interface SettingsPanel {
   bindEngineSelects(change: (seat: Seat, name: string) => void): void;
+  readDraft(): SettingsDraft;
   readSeatInputs(): Partial<Record<Seat, SeatInputs>>;
   bindSettingsForm(getStartPosition: () => StartPosition, start: (settings: GameSettings) => void): void;
   bindStartPositionEditor(edit: (rules: string) => void): void;
@@ -39,59 +46,58 @@ export interface SettingsPanel {
   setStatus(value: string, error: boolean): void;
 }
 
-function engineSeatsFor(mode: SettingsPanelMode): readonly Seat[] {
-  return [mode.humanSeat === "black" ? "white" : "black"];
+const QUICK_TIMES = [
+  { value: 500, label: { ja: "0.5秒", en: "0.5 s" } },
+  { value: 1000, label: { ja: "1秒", en: "1 s" } },
+  { value: 3000, label: { ja: "3秒", en: "3 s" } },
+  { value: "clock", label: { ja: "持ち時間制", en: "Clock" } },
+] as const;
+
+function engineSeatFor(mode: SettingsPanelMode): Seat {
+  return mode.humanSeat === "black" ? "white" : "black";
 }
 
 export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
-  const engineSeats = engineSeatsFor(mode);
+  const seat = engineSeatFor(mode);
   return `
     <section class="settings-panel" aria-labelledby="settings-heading">
-      <div class="section-heading">
-        <div>
-          <p class="section-kicker">${tr({ ja: "対局条件", en: "Game setup" })}</p>
-          <h2 id="settings-heading">${tr({ ja: "設定", en: "Settings" })}</h2>
-        </div>
-        <p id="settings-status" class="inline-status" role="status"></p>
-      </div>
+      <h2 id="settings-heading">${tr({ ja: "対局操作", en: "Game controls" })}</h2>
       <form id="settings-form" class="settings-form" novalidate>
-        ${ruleSettingsTemplate()}
-        <fieldset class="field start-position-field">
-          <legend>${tr({ ja: "開始局面", en: "Start position" })}</legend>
-          <p id="start-position-summary"></p>
-          <button id="edit-start-position" class="secondary-button" type="button"
-            aria-describedby="start-position-history start-position-error">${tr({ ja: "開始局面を編集", en: "Edit start position" })}</button>
-          <small id="start-position-error" class="field-error" role="alert"></small>
-          <small id="start-position-history">${tr({
-            ja: "拡張SFENだけで開始局面を指定すると、それ以前の履歴は引き継がれず、千日手の判定はその局面から数え始めます。",
-            en: "If you use only extended SFEN to specify the start position, earlier moves are not carried over. Repetition counts start from that position.",
-          })}</small>
-        </fieldset>
         <fieldset class="field seat-field">
-          <legend>${tr({ ja: "手番", en: "Your side" })}</legend>
-          <div class="seat-options">
-            ${SEATS.map((seat) => `<label><input type="radio" name="human-seat" value="${seat}"${seat === mode.humanSeat ? " checked" : ""}>${seatName(seat)}</label>`).join("")}
+          <legend>${tr({ ja: "あなたの手番", en: "Your side" })}</legend>
+          <div class="segment-control input-segments">
+            ${SEATS.map((seat) => `<label><input type="radio" name="human-seat" value="${seat}"${seat === mode.humanSeat ? " checked" : ""}><span>${seatName(seat)}</span></label>`).join("")}
           </div>
         </fieldset>
-        <div class="seat-blocks">
-          ${engineSeats.map((seat) => `
-          <fieldset class="seat-block">
-            <legend>${seatName(seat)} (AI)</legend>
-            <label class="field engine-field">
-              <span>${tr({ ja: "評価関数", en: "Evaluation function" })}</span>
-              <select id="${seat}-engine" class="engine-select" name="${seat}Engine"></select>
-            </label>
-            <div id="${seat}-seat-fields" class="seat-fields">
-              ${movetimeFieldTemplate(seat)}
-            </div>
-          </fieldset>`).join("")}
+        <div class="quick-settings">
+          <span id="quick-time-label">${tr({ ja: "AI思考時間", en: "AI thinking time" })}</span>
+          <div class="segment-control" role="group" aria-labelledby="quick-time-label">
+            ${QUICK_TIMES.map(({ value, label }) => `<button type="button" data-quick-time="${value}" aria-pressed="false">${tr(label)}</button>`).join("")}
+          </div>
+        </div>
+        <div class="settings-overview">
+          <p id="settings-summary"></p>
+          <button id="open-settings" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">${tr({ ja: "詳細設定…", en: "Detailed settings…" })}</button>
+        </div>
+        <p id="settings-status" class="inline-status" role="status"></p>
+        <div class="game-actions">
+          <button id="start-game" class="primary-button" type="submit" disabled>${tr({ ja: "新規対局", en: "New game" })}</button>
+          <button id="resign-game" class="secondary-button" type="button" disabled>${tr({ ja: "投了", en: "Resign" })}</button>
+          <button id="stop-game" class="secondary-button" type="button" disabled>${tr({ ja: "中止", en: "Abort" })}</button>
+        </div>
+      </form>
+      <dialog id="settings-dialog" class="modal settings-dialog" aria-labelledby="settings-dialog-heading">
+        <div class="settings-dialog-header">
+          <h2 id="settings-dialog-heading">${tr({ ja: "詳細設定", en: "Detailed settings" })}</h2>
+          <button id="close-settings" class="secondary-button" type="button" autofocus>${tr({ ja: "閉じる", en: "Close" })}</button>
         </div>
         <fieldset class="field time-settings">
           <legend>${tr({ ja: "時間方式", en: "Time control" })}</legend>
-          <div class="seat-options">
-            <label><input type="radio" name="timeMode" value="movetime" checked>${tr({ ja: "固定思考時間", en: "Fixed time per move" })}</label>
-            <label><input type="radio" name="timeMode" value="clock">${tr({ ja: "持ち時間制", en: "Clock" })}</label>
+          <div class="segment-control input-segments">
+            <label><input type="radio" name="timeMode" value="movetime" checked><span>${tr({ ja: "固定思考時間", en: "Fixed time per move" })}</span></label>
+            <label><input type="radio" name="timeMode" value="clock"><span>${tr({ ja: "持ち時間制", en: "Clock" })}</span></label>
           </div>
+          ${movetimeFieldTemplate(seat)}
           <div id="clock-fields" hidden>
             <label class="field">
               <span>${tr({ ja: "持ち時間", en: "Main time" })} <b>${tr({ ja: "分", en: "minutes" })}</b></span>
@@ -110,12 +116,31 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
             </label>
           </div>
         </fieldset>
-        <div class="game-actions">
-          <button id="start-game" class="primary-button" type="submit" disabled>${tr({ ja: "新規対局", en: "New game" })}</button>
-          <button id="resign-game" class="secondary-button" type="button" disabled>${tr({ ja: "投了", en: "Resign" })}</button>
-          <button id="stop-game" class="secondary-button" type="button" disabled>${tr({ ja: "中止", en: "Abort" })}</button>
-        </div>
-      </form>
+        <fieldset>
+          <legend>${tr({ ja: "対局規則", en: "Game rules" })}</legend>
+          ${ruleSettingsTemplate()}
+        </fieldset>
+        <fieldset class="field start-position-field">
+          <legend>${tr({ ja: "開始局面", en: "Start position" })}</legend>
+          <p id="start-position-summary"></p>
+          <button id="edit-start-position" class="secondary-button" type="button"
+            aria-describedby="start-position-history start-position-error">${tr({ ja: "盤面で編集する", en: "Edit on the board" })}</button>
+          <small id="start-position-error" class="field-error" role="alert"></small>
+          <small id="start-position-history">${tr({
+            ja: "拡張SFENだけで開始局面を指定すると、それ以前の履歴は引き継がれず、千日手の判定はその局面から数え始めます。",
+            en: "If you use only extended SFEN to specify the start position, earlier moves are not carried over. Repetition counts start from that position.",
+          })}</small>
+        </fieldset>
+        <fieldset class="field seat-block">
+          <legend>${tr({ ja: "AIエンジン詳細", en: "AI engine details" })}</legend>
+          <label class="field engine-field">
+            <span>${tr({ ja: "評価関数", en: "Evaluation function" })}</span>
+            <select id="${seat}-engine" class="engine-select" aria-describedby="ai-seat"></select>
+          </label>
+          <small id="ai-seat">${tr({ ja: `${seatName(seat)} (AI)`, en: `${seatName(seat)} (AI)` })}</small>
+          <div id="${seat}-seat-fields" class="seat-fields"></div>
+        </fieldset>
+      </dialog>
     </section>
   `;
 }
@@ -132,37 +157,125 @@ function movetimeFieldTemplate(seat: Seat): string {
 export function createSettingsPanel(
   root: ParentNode,
   mode: SettingsPanelMode,
+  draft?: SettingsDraft,
 ): SettingsPanel {
-  const engineSeats = engineSeatsFor(mode);
-  for (const seat of engineSeats) {
-    if (mode.assignment[seat] === undefined) {
-      throw new Error(tr({
-        ja: `${seat}のエンジン割り当てがありません。`,
-        en: `No engine is assigned to ${seatName(seat)}.`,
-      }));
-    }
-    const select = queryElement<HTMLSelectElement>(`#${seat}-engine`, root);
-    for (const name of mode.engineNames) {
-      select.add(new Option(name, name, false, name === mode.assignment[seat]));
-    }
+  const seat = engineSeatFor(mode);
+  const engineSeats = [seat];
+  const assignedEngine = mode.assignment[seat];
+  if (assignedEngine === undefined) {
+    throw new Error(tr({
+      ja: `${seat}のエンジン割り当てがありません。`,
+      en: `No engine is assigned to ${seatName(seat)}.`,
+    }));
+  }
+  const select = queryElement<HTMLSelectElement>(`#${seat}-engine`, root);
+  for (const name of mode.engineNames) {
+    select.add(new Option(name, name, false, name === assignedEngine));
   }
   const form = queryElement<HTMLFormElement>("#settings-form", root);
+  const dialog = queryElement<HTMLDialogElement>("#settings-dialog", root);
+  const openButton = queryElement<HTMLButtonElement>("#open-settings", form);
+  const closeButton = queryElement<HTMLButtonElement>("#close-settings", dialog);
+  const summary = queryElement<HTMLElement>("#settings-summary", form);
+  const timeModeInputs = [...dialog.querySelectorAll<HTMLInputElement>('input[name="timeMode"]')];
+  const quickTimeButtons = QUICK_TIMES.map(({ value }) =>
+    queryElement<HTMLButtonElement>(`[data-quick-time="${value}"]`, form));
+  const movetime = queryElement<HTMLInputElement>(`#${seat}-movetime`, dialog);
+  const clock = [
+    queryElement<HTMLInputElement>("#main-minutes", dialog),
+    queryElement<HTMLInputElement>("#main-seconds", dialog),
+    queryElement<HTMLInputElement>("#byoyomi-seconds", dialog),
+  ] as const;
   const status = queryElement<HTMLElement>("#settings-status", root);
   const startButton = queryElement<HTMLButtonElement>("#start-game", root);
   const stopButton = queryElement<HTMLButtonElement>("#stop-game", root);
+  const resignButton = queryElement<HTMLButtonElement>("#resign-game", form);
   const editPositionButton = queryElement<HTMLButtonElement>("#edit-start-position", root);
   const positionSummary = queryElement<HTMLElement>("#start-position-summary", root);
   let limits: Partial<Record<Seat, SeatSpinValues>> = {};
   let canStart = false;
   let phase: GameSnapshot["phase"] | undefined;
   let editingPosition = false;
+  let initialRuleValue: string | undefined;
+  let positionLabel = "";
+  let movetimeEdited = false;
   const rules = createRuleSettings(root, () => {
-    startButton.disabled = editingPosition || !canStart || rules.read() === "";
+    updateStartButton();
+    renderSummary(readTimeControl(dialog, engineSeats));
   });
-  for (const radio of form.querySelectorAll<HTMLInputElement>(
-    'input[name="timeMode"]',
-  )) {
-    radio.addEventListener("change", () => updateTimeFields(root));
+
+  function openSettings(): void {
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function initializeRules(value: string): void {
+    initialRuleValue = value;
+    rules.initialize(value, tr({ ja: "規則の初期値が未設定です。", en: "The default rules are not set." }));
+  }
+
+  openButton.addEventListener("click", openSettings);
+  closeButton.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && !editingPosition) openButton.focus({ preventScroll: true });
+  });
+  for (const radio of timeModeInputs) radio.addEventListener("change", renderTime);
+  movetime.addEventListener("input", () => {
+    movetimeEdited = true;
+    renderTime();
+  });
+  for (const input of clock) input.addEventListener("input", renderTime);
+  for (const [index, button] of quickTimeButtons.entries()) {
+    const { value } = QUICK_TIMES[index];
+    button.addEventListener("click", () => {
+      const mode = value === "clock" ? "clock" : "movetime";
+      queryElement<HTMLInputElement>(`input[name="timeMode"][value="${mode}"]`, dialog).checked = true;
+      if (value !== "clock") {
+        movetime.valueAsNumber = value;
+        movetimeEdited = true;
+      }
+      renderTime();
+    });
+  }
+
+  if (draft !== undefined) {
+    for (const [index, input] of clock.entries()) input.value = draft.clock[index];
+    if (draft.rules !== undefined) initializeRules(draft.rules);
+    if (draft.open) openSettings();
+  }
+  renderTime();
+
+  function renderSummary(time: TimeControl): void {
+    const ruleSet = rules.read();
+    const timeLabel = time.kind === "movetime"
+      ? Number.isFinite(time.movetimeMs[seat])
+        ? `${time.movetimeMs[seat]}ms`
+        : tr({ ja: "思考時間未入力", en: "Thinking time not entered" })
+      : Number.isFinite(time.mainTimeMs) && Number.isFinite(time.byoyomiMs)
+        ? tr({
+          ja: `持ち時間制 ${time.mainTimeMs / 1000}秒 / 秒読み ${time.byoyomiMs / 1000}秒`,
+          en: `Clock ${time.mainTimeMs / 1000}s / byoyomi ${time.byoyomiMs / 1000}s`,
+        })
+        : tr({ ja: "持ち時間制（時間未入力）", en: "Clock (time not entered)" });
+    const value = ruleSet === ""
+      ? `${tr({ ja: "規則未選択", en: "No rules selected" })} · ${timeLabel}`
+      : [timeLabel, ruleSet, positionLabel].filter(Boolean).join(" · ");
+    summary.textContent = value;
+    summary.title = value;
+    summary.classList.toggle("error", ruleSet === "");
+  }
+
+  function renderTime(): void {
+    updateTimeFields(dialog);
+    const timeControl = readTimeControl(dialog, engineSeats);
+    const value = timeControl.kind === "clock" ? "clock" : timeControl.movetimeMs[seat];
+    for (const [index, button] of quickTimeButtons.entries()) {
+      button.setAttribute("aria-pressed", String(QUICK_TIMES[index].value === value));
+    }
+    renderSummary(timeControl);
+  }
+
+  function updateStartButton(): void {
+    startButton.disabled = editingPosition || !canStart || rules.read() === "";
   }
 
   function updateControls(): void {
@@ -170,22 +283,30 @@ export function createSettingsPanel(
     const locked = canStop || editingPosition;
     stopButton.disabled = !canStop || editingPosition;
     editPositionButton.disabled = locked;
-    queryElement<HTMLButtonElement>("#resign-game", root).disabled = phase !== "playing" || editingPosition;
-    for (const input of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, .engine-select")) {
+    resignButton.disabled = phase !== "playing" || editingPosition;
+    for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      '#settings-form input, #settings-dialog :is(input, select):not(#rule-options input)',
+    )) {
       input.disabled = locked;
     }
-    rules.render(locked);
-    startButton.disabled = editingPosition || !canStart || rules.read() === "";
+    for (const button of quickTimeButtons) button.disabled = locked;
+    rules.render(locked, false);
+    updateStartButton();
   }
 
   return {
     bindEngineSelects(change): void {
-      for (const seat of engineSeats) {
-        const select = queryElement<HTMLSelectElement>(`#${seat}-engine`, root);
-        select.addEventListener("change", () => {
-          if (!select.disabled) change(seat, select.value);
-        });
-      }
+      select.addEventListener("change", () => {
+        if (!select.disabled) change(seat, select.value);
+      });
+    },
+    readDraft(): SettingsDraft {
+      const ruleSet = rules.read();
+      return {
+        rules: ruleSet === "" ? initialRuleValue : ruleSet,
+        clock: [clock[0].value, clock[1].value, clock[2].value],
+        open: dialog.open,
+      };
     },
     readSeatInputs(): Partial<Record<Seat, SeatInputs>> {
       const drafts: Partial<Record<Seat, SeatInputs>> = {};
@@ -211,30 +332,37 @@ export function createSettingsPanel(
         () => limits,
         () => rules.read(),
         getStartPosition,
-        () => editingPosition,
+        () => editingPosition || !canStart,
         start,
         status,
+        openSettings,
       );
     },
     bindStartPositionEditor(edit): void {
-      editPositionButton.addEventListener("click", () => edit(rules.read()));
+      editPositionButton.addEventListener("click", () => {
+        dialog.close();
+        edit(rules.read());
+      });
     },
     setStartPosition(position): void {
-      positionSummary.textContent = isInitialStartPosition(position)
+      const initial = isInitialStartPosition(position);
+      positionLabel = initial
         ? tr({ ja: "初期局面", en: "Initial position" })
-        : formatStartPosition(position);
+        : tr({ ja: "指定局面", en: "Custom position" });
+      positionSummary.textContent = initial ? positionLabel : formatStartPosition(position);
+      renderSummary(readTimeControl(dialog, engineSeats));
       settingsErrorElement("startPosition", root).textContent = "";
     },
     setEditingPosition(editing): void {
       editingPosition = editing;
       updateControls();
-      if (!editing) editPositionButton.focus({ preventScroll: true });
+      if (!editing) openButton.focus();
     },
     bindGameControls(stop): void {
       stopButton.addEventListener("click", stop);
     },
     bindHumanControls({ resign, changeHumanSeat }): void {
-      queryElement<HTMLButtonElement>("#resign-game", root).addEventListener("click", resign);
+      resignButton.addEventListener("click", resign);
       for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="human-seat"]')) {
         radio.addEventListener("change", () => {
           if (radio.disabled || !radio.checked) return;
@@ -247,8 +375,9 @@ export function createSettingsPanel(
       }
     },
     initializeDeclaredSettings(settings): void {
-      rules.initialize(settings.ruleSet);
-      initializeDeclaredSettings(root, settings, engineSeats);
+      if (draft?.rules === undefined) initializeRules(settings.ruleSet);
+      if (!movetimeEdited) initializeDeclaredSettings(root, settings, engineSeats);
+      renderTime();
     },
     render(settings, snapshot): void {
       limits = Object.fromEntries(engineSeats.map((seat) => [
@@ -276,13 +405,14 @@ function bindSettingsForm(
   getLimits: () => Readonly<Partial<Record<Seat, SeatSpinValues>>>,
   readRuleSet: () => string,
   getStartPosition: () => StartPosition,
-  isEditingPosition: () => boolean,
+  cannotSubmit: () => boolean,
   start: (settings: GameSettings) => void,
   status: HTMLElement,
+  openSettings: () => void,
 ): void {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (isEditingPosition()) return;
+    if (cannotSubmit()) return;
     const seats: Record<Seat, SeatSettings> = {
       black: { kind: "human" },
       white: { kind: "human" },
@@ -299,12 +429,18 @@ function bindSettingsForm(
 
     clearSettingsErrors(root);
     const errors = validateGameSettings(nextSettings, getLimits());
-    if (errors.length > 0) {
+    const first = errors[0];
+    if (first !== undefined) {
       for (const error of errors) {
-        settingsErrorElement(error.field, root).textContent = error.message;
+        const field = settingsErrorElement(error.field, root);
+        if (error.field !== "ruleSet" || field.textContent === "") field.textContent = error.message;
       }
-      status.textContent = tr({ ja: "入力内容を確認してください。", en: "Check the values you entered." });
+      const firstField = settingsErrorElement(first.field, root);
+      status.textContent = firstField.textContent;
       status.classList.toggle("error", true);
+      openSettings();
+      firstField.tabIndex = -1;
+      firstField.focus();
       return;
     }
     start(nextSettings);
@@ -368,7 +504,6 @@ export function readTimeControl(
 
 export function clearSettingsErrors(root: ParentNode): void {
   for (const selector of [
-    "#rule-set-error",
     "#start-position-error",
     "#black-movetime-error",
     "#white-movetime-error",
@@ -472,7 +607,7 @@ export function renderOptionalSettings(
     }
     if (seatSettings.ponder !== undefined && container.querySelector(`#${seat}-ponder`) === null) {
       const group = document.createElement("div");
-      group.className = "seat-options";
+      group.className = "seat-options ponder-setting";
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.id = `${seat}-ponder`;

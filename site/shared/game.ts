@@ -3,7 +3,6 @@ import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { parseRuleSet, serializeRuleSet } from "@stepney141/minase-chushogi-ui/rules";
 import { createSearchDisplay, updateSearchDisplay, type SearchDisplay, type SearchInfo } from "@stepney141/minase-chushogi-ui/search-display";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
-import { validateStartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import { formatGoCommand, formatPositionCommand } from "@stepney141/minase-chushogi-ui/usi-commands";
 import {
   effectiveSeatLimits,
@@ -243,7 +242,6 @@ export class GameController {
         en: "The seats in the game settings do not match the current assignment.",
       }));
     }
-    validateStartPosition(settings.startPosition);
     const errors = validateGameSettings(settings, {
       [seat]: effectiveSeatLimits(this.#engines[seat]),
     });

@@ -148,13 +148,16 @@ async function configure(page, options) {
   const radio = `input[name="human-seat"][value="${options.seat}"]`;
   if (!await page.$eval(radio, (element) => element.checked)) await page.click(radio);
   await waitToStart(page);
+  await page.click("#open-settings");
   const engine = `#${opposite(options.seat)}`;
   const evaluation = EVALUATION[options.evaluation];
   if (await page.$eval(`${engine}-engine`, (element) => element.value) !== evaluation) {
     assert.deepEqual(await page.select(`${engine}-engine`, evaluation), [evaluation]);
     await waitToStart(page);
+    assert(await page.$("#settings-dialog[open]"), "評価関数を切り替えた後、詳細設定が開いていません。");
   }
-  assert.deepEqual(await page.select("#rule-preset", options.rules), [options.rules]);
+  await page.click(`[data-rule-preset="${options.rules}"]`);
+  assert.equal(await page.$eval(`[data-rule-preset="${options.rules}"]`, (element) => element.getAttribute("aria-pressed")), "true");
   if (await page.$eval(`${engine}-ponder`, (element) => element.checked) !== options.ponder) {
     await page.click(`${engine}-ponder`);
   }
@@ -168,6 +171,7 @@ async function configure(page, options) {
     await fillNumber(page, "#main-seconds", options.mainSeconds % 60);
     await fillNumber(page, "#byoyomi-seconds", options.byoyomiSeconds);
   }
+  await page.click("#close-settings");
 }
 
 async function waitForHumanTurn(page, seat, afterPly, timeout) {
@@ -308,7 +312,7 @@ async function playGame(page, log, pageErrors, options, seed) {
         if (document.querySelector("#game-termination:not([hidden])")) return "finished";
         return false;
       });
-      if (resign === "playing") await page.click("#resign-game");
+      if (resign === "playing") await clickInSameTask(page, "#resign-game", "#confirm-accept");
     }
     endedAt = performance.now();
     const screen = await page.evaluate(readScreen);
@@ -339,7 +343,7 @@ async function playGame(page, log, pageErrors, options, seed) {
 async function clickInSameTask(page, ...selectors) {
   return page.evaluate((selectors) => selectors.map((selector) => {
     const button = document.querySelector(`${selector}:enabled`);
-    if (button === null) throw new Error(`${selector} は押せません。`);
+    if (button === null || button.closest("dialog:not([open])")) throw new Error(`${selector} は押せません。`);
     button.click();
     return document.querySelector("#termination-reason").textContent;
   }), selectors);
@@ -359,7 +363,7 @@ async function armActivation(page, selector, expected, buttons) {
       result.reason = document.querySelector("#termination-reason").textContent || null;
       for (const selector of buttons) {
         const button = document.querySelector(`${selector}:enabled`);
-        if (!button) {
+        if (!button || button.closest("dialog:not([open])")) {
           result.failure = `${selector} は押せません。`;
           return;
         }
@@ -390,7 +394,7 @@ async function verifyRestart(page, log, pageErrors, options, scenario) {
   try {
     await configure(page, settings);
     if (scenario === "before-readyok") {
-      [, reason] = await clickInSameTask(page, "#start-game", "#stop-game", "#start-game");
+      [, , reason] = await clickInSameTask(page, "#start-game", "#stop-game", "#confirm-accept", "#start-game");
     } else {
       if (scenario === "human-timeout") {
         activation = await armActivation(page, "#termination-reason", timeoutLabel(settings.seat), ["#start-game"]);
@@ -402,11 +406,11 @@ async function verifyRestart(page, log, pageErrors, options, scenario) {
         const lines = await log.jsonValue();
         const prediction = lines.findLast(({ line }) => line.startsWith("← bestmove "))?.line.match(/ ponder ((?:1[0-2]|[1-9])[a-l])/);
         assert(prediction && lines.some(({ line }) => line.startsWith("→ go ponder ")), "中止前に先読みが始まりませんでした。");
-        activation = await armActivation(page, "#log-slot", "→ stop", ["#stop-game", "#start-game"]);
+        activation = await armActivation(page, "#log-slot", "→ stop", ["#stop-game", "#confirm-accept", "#start-game"]);
         await playHumanTurn(page, settings.seat, turn.plies, pick, undefined, prediction[1]);
       } else if (scenario === "search-cancel") {
         await waitFor(page, () => document.querySelector("#black-activity").textContent.includes("思考中"));
-        [reason] = await clickInSameTask(page, "#stop-game", "#start-game");
+        [, reason] = await clickInSameTask(page, "#stop-game", "#confirm-accept", "#start-game");
       }
     }
 
@@ -457,7 +461,9 @@ async function verifyRestart(page, log, pageErrors, options, scenario) {
     bestmoves[0].split(" ")[2] === aiMove && legal?.includes(aiMove) === true;
   // Close the replay only after taking the evidence, so its own gameover is not
   // counted as a boundary of the game under test.
-  if (screen.heading === "対局中" || screen.heading === "対局準備中") await page.click("#stop-game");
+  if (screen.heading === "対局中" || screen.heading === "対局準備中") {
+    await clickInSameTask(page, "#stop-game", "#confirm-accept");
+  }
   return { pass, scenario, reason, aiMove, readyReplies, lateBestmoves, errors, failure, trace };
 }
 

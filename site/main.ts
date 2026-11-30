@@ -19,7 +19,8 @@ document.documentElement.lang = language();
 document.title = tr({ ja: "minase 中将棋", en: "minase Chu Shogi" });
 
 const root = queryElement<HTMLDivElement>("#app");
-queryElement("#site-credits").innerHTML = `
+const credits = queryElement<HTMLElement>("#site-credits");
+credits.innerHTML = `
   <p>${tr({ ja: "Edge と Safari での対局の動作は未検証です。", en: "Playing on Edge and Safari is untested." })}</p>
   <details>
     <summary>${tr({ ja: "ソースとライセンス", en: "Source and licenses" })}</summary>
@@ -81,9 +82,11 @@ if (typeof wasm?.Suspending !== "function" || typeof wasm?.promising !== "functi
       <p>Edge 137 or later and Safari 27 or later (iOS 27 or later) also support JSPI, but playing on them is untested.</p>
     </main>`,
   });
+  credits.hidden = false;
 } else {
   void Promise.all([import("./human-vs-ai/page"), fetchEngines()]).then(([{ mountHumanVsAiPage }, engines]) => {
     mountHumanVsAiPage(root, engines, INITIAL_RULE_SET);
+    credits.hidden = false;
   }).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     const status = document.createElement("p");
@@ -91,5 +94,6 @@ if (typeof wasm?.Suspending !== "function" || typeof wasm?.promising !== "functi
     status.setAttribute("role", "alert");
     status.textContent = tr({ ja: `対局画面を開けません: ${message}`, en: `Cannot open the game screen: ${message}` });
     root.replaceChildren(status);
+    credits.hidden = false;
   });
 }

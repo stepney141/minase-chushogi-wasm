@@ -13,17 +13,14 @@ const LANGUAGE_NAMES: Readonly<Record<Language, string>> = { ja: "日本語", en
 export function headerTemplate(): string {
   return `
     <header class="app-header">
-      <div>
-        <p class="eyebrow">${tr({ ja: "人間対AI", en: "Human vs AI" })}</p>
-        <h1>${tr({ ja: "minase 中将棋", en: "minase Chu Shogi" })}</h1>
-      </div>
+      <h1>${tr({ ja: "minase 中将棋", en: "minase Chu Shogi" })}</h1>
       <div class="header-status">
-        <div class="language-switch" role="group" aria-label="${tr({ ja: "表示言語", en: "Display language" })}">
+        <div class="segment-control language-switch" role="group" aria-label="${tr({ ja: "表示言語", en: "Display language" })}">
           ${LANGUAGES.map((code) => `
-          <button id="language-${code}" type="button" class="secondary-button" lang="${code}"
+          <button id="language-${code}" type="button" lang="${code}"
             aria-pressed="${code === language()}">${LANGUAGE_NAMES[code]}</button>`).join("")}
         </div>
-        <p id="connection-state" class="connection-state" role="status">${tr({ ja: "エンジンを読み込み中…", en: "Loading engine…" })}</p>
+        <p id="connection-state" class="connection-state pill" role="status">${tr({ ja: "エンジンを読み込み中…", en: "Loading engine…" })}</p>
       </div>
     </header>
   `;

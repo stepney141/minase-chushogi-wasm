@@ -1,7 +1,7 @@
 import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { parseRuleSet } from "@stepney141/minase-chushogi-ui/rules";
 import { SEATS, type Seat } from "@stepney141/minase-chushogi-ui/seat";
-import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
+import { INITIAL_START_POSITION, validateStartPosition } from "@stepney141/minase-chushogi-ui/start-position";
 import type { EngineAssignment } from "./engines";
 import type {
   GameSettings,
@@ -211,6 +211,13 @@ export function validateGameSettings(
       throw error;
     }
     errors.push({ field: "ruleSet", message: error.message });
+  }
+
+  try {
+    validateStartPosition(settings.startPosition);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    errors.push({ field: "startPosition", message: error.message });
   }
 
   for (const seat of ["black", "white"] as const) {

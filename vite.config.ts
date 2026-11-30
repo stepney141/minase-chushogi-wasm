@@ -39,6 +39,9 @@ export default defineConfig({
     },
   },
   test: {
-    setupFiles: [fileURLToPath(new URL("test/language-setup.ts", site))],
+    setupFiles: [
+      fileURLToPath(new URL("test/language-setup.ts", site)),
+      fileURLToPath(new URL("test/dialog-setup.ts", site)),
+    ],
   },
 });

@@ -1,25 +1,207 @@
+.app-header {
+  gap: 8px 16px;
+  min-height: 40px;
+}
+
 .header-status {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px 16px;
+  gap: 8px 12px;
+  min-width: 0;
 }
 
 .language-switch {
+  flex: none;
+}
+
+.connection-state.pill {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 720px) {
+  .app-header h1 {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .connection-state.pill {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.settings-panel {
+  margin-bottom: 0;
+}
+
+#settings-heading,
+.settings-dialog-header h2 {
+  margin: 0;
+  font-size: 19px;
+  text-wrap: balance;
+}
+
+#settings-heading {
+  margin-bottom: 12px;
+}
+
+.settings-form {
+  gap: 10px;
+}
+
+.quick-settings {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.input-segments label {
+  position: relative;
+  min-width: 0;
+}
+
+.field .input-segments input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.input-segments label span {
+  display: block;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: center;
+}
+
+.input-segments input:checked + span {
+  background: var(--selected);
+  color: var(--selected-text);
+}
+
+.input-segments input:focus-visible + span {
+  outline: 2px solid var(--accent-dark);
+  outline-offset: 1px;
+}
+
+.input-segments input:disabled {
+  cursor: default;
+}
+
+.input-segments input:disabled + span {
+  opacity: 0.65;
+}
+
+.settings-form :is(.input-segments label, [data-quick-time]),
+.game-tabs [role="tab"] {
+  flex: 1;
+}
+
+.settings-overview {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 10px;
 }
 
-.language-switch button {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 13px;
+#settings-summary {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.language-switch button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent-dark);
+#settings-summary.error {
+  color: var(--error);
+  font-weight: 650;
+}
+
+#settings-status {
+  text-align: start;
+}
+
+#settings-status:empty,
+.settings-dialog .field-error:empty {
+  display: none;
+}
+
+.settings-form .game-actions {
+  flex-wrap: wrap;
+}
+
+.settings-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-dialog > fieldset {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.settings-dialog > fieldset > legend {
+  margin: 0;
+  padding: 0 5px;
+  font-size: 14px;
+}
+
+.settings-dialog .movetime-field,
+.settings-dialog .engine-field {
+  max-width: 20rem;
+}
+
+.settings-dialog .seat-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.settings-dialog .ponder-setting {
+  grid-column: 1 / -1;
+  min-height: auto;
+}
+
+.game-tabs [role="tabpanel"] {
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.game-tabs :is(.card, .log-panel) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.game-tabs .eval-card {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.game-tabs .log-panel summary {
+  min-height: 0;
+  padding: 0 0 8px;
+}
+
+.game-tabs .log-columns {
+  padding: 10px 0 0;
 }
 
 .site-credits {
@@ -42,6 +224,10 @@
 }
 
 @media (max-width: 719px) {
+  .header-status {
+    flex-wrap: wrap;
+  }
+
   .site-credits {
     padding-top: 18px;
   }

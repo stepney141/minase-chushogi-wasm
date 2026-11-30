@@ -1,5 +1,6 @@
 import { createBoardInput, type BoardInput } from "@stepney141/minase-chushogi-ui/board-input";
 import { boardPanelTemplate, createBoardPanel } from "@stepney141/minase-chushogi-ui/board-panel";
+import { confirmDialogTemplate, createConfirmDialog } from "@stepney141/minase-chushogi-ui/confirm-dialog";
 import { createConnectionLog, logPanelTemplate, type ConnectionLogView } from "@stepney141/minase-chushogi-ui/connection-log";
 import { createConnectionLogs } from "@stepney141/minase-chushogi-ui/connection-logs";
 import { queryElement } from "@stepney141/minase-chushogi-ui/dom";
@@ -14,6 +15,7 @@ import {
   getDisplayedLastMove,
   isViewingLivePosition,
   viewRecordedSearches,
+  viewLivePosition,
   type KifuState,
 } from "@stepney141/minase-chushogi-ui/kifu";
 import { createKifuPanel, kifuTemplate } from "@stepney141/minase-chushogi-ui/kifu-panel";
@@ -22,7 +24,7 @@ import { createSearchInfoBySeat, updateSearchInfo, type SearchInfoBySeat } from 
 import { createSearchInfo, searchInfoTemplate, type SearchInfoView } from "@stepney141/minase-chushogi-ui/search-info";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
-import { createStatusCard, statusCardTemplate } from "@stepney141/minase-chushogi-ui/status-card";
+import { createStatusCard } from "@stepney141/minase-chushogi-ui/status-card";
 import { fetchDestinations } from "../shared/destinations";
 import { createHeader, headerTemplate } from "../shared/header";
 import { fetchPositionPreview } from "../shared/position-preview";
@@ -40,9 +42,15 @@ import {
 import type { EngineAssignment, EngineEntry } from "../shared/engines";
 import type { GameSnapshot } from "../shared/game";
 import type { WorkerSession } from "../shared/worker-session";
-import type { SettingsPanel } from "../shared/settings-panel";
+import type { SettingsDraft, SettingsPanel } from "../shared/settings-panel";
 import type { EngineInputs } from "../shared/state";
 import type { GameSettings } from "../shared/types";
+
+const GAME_TABS = [
+  { id: "kifu", label: { ja: "棋譜", en: "Moves" } },
+  { id: "analysis", label: { ja: "解析・評価値", en: "Analysis & evaluation" } },
+  { id: "log", label: { ja: "接続ログ", en: "Connection log" } },
+] as const;
 
 export function mountHumanVsAiPage(
   root: HTMLDivElement,
@@ -81,22 +89,35 @@ export function mountHumanVsAiPage(
   root.innerHTML = `
   <main class="app-shell">
     ${headerTemplate()}
-    <div id="settings-slot"></div>
+    ${confirmDialogTemplate()}
     <div class="workspace">
       ${boardPanelTemplate()}
       <aside class="side-column" aria-label="${tr({ ja: "対局情報", en: "Game information" })}">
-        ${statusCardTemplate()}
-        <div id="search-slot"></div>
-        ${kifuTemplate()}
+        <div id="settings-slot"></div>
+        <section class="card game-tabs" aria-label="${tr({ ja: "対局の詳細", en: "Game details" })}">
+          <div class="tab-list" role="tablist" aria-label="${tr({ ja: "対局の詳細", en: "Game details" })}">
+            ${GAME_TABS.map(({ id, label }, index) => `
+              <button id="tab-${id}" type="button" role="tab" aria-controls="${id}-slot"
+                aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${tr(label)}</button>
+            `).join("")}
+          </div>
+          <div id="kifu-slot" role="tabpanel" aria-labelledby="tab-kifu" tabindex="0">
+            ${kifuTemplate()}
+          </div>
+          <div id="analysis-slot" role="tabpanel" aria-labelledby="tab-analysis" tabindex="0" hidden>
+            <div id="search-slot"></div>
+            ${evalCardTemplate()}
+          </div>
+          <div id="log-slot" role="tabpanel" aria-labelledby="tab-log" tabindex="0" hidden></div>
+        </section>
       </aside>
     </div>
-    ${evalCardTemplate()}
-    <div id="log-slot"></div>
   </main>
 `;
 
   const header = createHeader(root);
   const statusCard = createStatusCard(root);
+  const confirmDialog = createConfirmDialog(root);
   const settingsSlot = queryElement<HTMLDivElement>("#settings-slot", root);
   const searchSlot = queryElement<HTMLDivElement>("#search-slot", root);
   const logSlot = queryElement<HTMLDivElement>("#log-slot", root);
@@ -122,6 +143,7 @@ export function mountHumanVsAiPage(
         return boardInput.forceMovePromotion(orig, dest);
       },
     },
+    () => navigateTo(viewLivePosition(kifu)),
   );
 
   function navigateTo(nextKifu: KifuState): void {
@@ -136,6 +158,7 @@ export function mountHumanVsAiPage(
 
   const kifuPanel = createKifuPanel(root, () => kifu, navigateTo);
   const evalGraph = createEvalGraph(root, () => kifu, navigateTo);
+  bindGameTabs(root, () => evalGraph.resize());
 
   boardPanel.bindBoardControls();
   kifuPanel.bindKifuControls();
@@ -169,17 +192,18 @@ export function mountHumanVsAiPage(
           lastMove: getDisplayedLastMove(kifu),
         };
       },
+      onSecondStepChange: boardPanel.renderSecondStep,
     });
   }
 
-  function mountSeatDependentViews(): void {
+  function mountSeatDependentViews(draft?: SettingsDraft): void {
     const mode = {
       humanSeat,
       engineNames: availableEngineNames,
       assignment,
     };
     settingsSlot.innerHTML = settingsFieldsTemplate(mode);
-    settingsPanel = createSettingsPanel(settingsSlot, mode);
+    settingsPanel = createSettingsPanel(settingsSlot, mode, draft);
     settingsPanel.bindEngineSelects((_seat, name) => changeEngine(name));
     settingsPanel.setStartPosition(startDraft.startPosition);
     settingsPanel.bindStartPositionEditor(editStartPosition);
@@ -195,9 +219,19 @@ export function mountHumanVsAiPage(
         settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
       }
     });
-    settingsPanel.bindGameControls(() => requireSession().controller.cancel());
+    settingsPanel.bindGameControls(() => confirmDialog.open({
+      title: tr({ ja: "対局を中止しますか？", en: "Abort the game?" }),
+      description: tr({ ja: "勝敗を付けずに対局を終了します。", en: "End the game without a winner." }),
+      confirmLabel: tr({ ja: "中止", en: "Abort" }),
+      onAccept: () => requireSession().controller.cancel(),
+    }));
     settingsPanel.bindHumanControls({
-      resign: () => requireSession().controller.resign(),
+      resign: () => confirmDialog.open({
+        title: tr({ ja: "投了しますか？", en: "Resign the game?" }),
+        description: tr({ ja: "この対局は相手の勝ちになります。", en: "Your opponent will win this game." }),
+        confirmLabel: tr({ ja: "投了", en: "Resign" }),
+        onAccept: () => requireSession().controller.resign(),
+      }),
       changeHumanSeat: (seat) => changeHumanSeat(seat),
     });
 
@@ -205,6 +239,7 @@ export function mountHumanVsAiPage(
     searchSlot.innerHTML = searchInfoTemplate(engineSeats);
     searchInfoView = createSearchInfo(searchSlot, engineSeats);
     logSlot.innerHTML = logPanelTemplate(engineSeats);
+    queryElement<HTMLDetailsElement>(".log-panel", logSlot).open = true;
     connectionLog = createConnectionLog(logSlot, engineSeats);
     connectionLog.render(createConnectionLogs());
   }
@@ -229,6 +264,7 @@ export function mountHumanVsAiPage(
     });
     boardPanel.render(kifu);
     settingsPanel.setEditingPosition(true);
+    queryElement<HTMLButtonElement>("#position-editor-move", root).focus();
   }
 
   function openSession(): void {
@@ -283,6 +319,7 @@ export function mountHumanVsAiPage(
   }
 
   function resetSession(nextHumanSeat: Seat, nextEngineName: string): void {
+    const draft = settingsPanel.readDraft();
     if (declaredSettingsInitialized) {
       inputs = rememberEngineInputs(
         inputs, assignment, settingsPanel.readSeatInputs(), [engineSeat],
@@ -305,13 +342,17 @@ export function mountHumanVsAiPage(
     engineNames = namesForSeats(humanSeat);
     resetKifu(false);
     boardInput = makeBoardInput();
-    mountSeatDependentViews();
+    mountSeatDependentViews(draft);
     openSession();
     renderAll(true);
   }
 
   function applyGameSnapshot(snapshot: GameSnapshot): void {
     const starting = snapshot.phase === "starting" && gameSnapshot?.phase !== "starting";
+    if (snapshot.phase !== gameSnapshot?.phase &&
+        (snapshot.phase === "finished" || snapshot.phase === "stopped")) {
+      confirmDialog.close();
+    }
     if (starting) {
       resetKifu(true);
       searchInfo = createSearchInfoBySeat();
@@ -426,6 +467,46 @@ export function mountHumanVsAiPage(
       throw new Error(tr({ ja: "エンジンのセッションがありません。", en: "No engine session." }));
     }
     return session;
+  }
+}
+
+function bindGameTabs(root: ParentNode, resizeGraph: () => void): void {
+  const tabs = GAME_TABS.map(({ id }) => ({
+    id,
+    button: queryElement<HTMLButtonElement>(`#tab-${id}`, root),
+    panel: queryElement<HTMLElement>(`#${id}-slot`, root),
+  }));
+  let selected = 0;
+
+  function selectTab(index: number): void {
+    if (selected === index) return;
+    const current = tabs[selected];
+    current.button.setAttribute("aria-selected", "false");
+    current.button.tabIndex = -1;
+    current.panel.hidden = true;
+    selected = index;
+    const next = tabs[selected];
+    next.button.setAttribute("aria-selected", "true");
+    next.button.tabIndex = 0;
+    next.panel.hidden = false;
+    if (next.id === "analysis") resizeGraph();
+  }
+
+  for (const [index, { button }] of tabs.entries()) {
+    button.addEventListener("click", () => selectTab(index));
+    button.addEventListener("keydown", (event) => {
+      let next: number;
+      switch (event.key) {
+        case "ArrowRight": next = (index + 1) % tabs.length; break;
+        case "ArrowLeft": next = (index + tabs.length - 1) % tabs.length; break;
+        case "Home": next = 0; break;
+        case "End": next = tabs.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      selectTab(next);
+      tabs[next].button.focus();
+    });
   }
 }
 
