@@ -84,8 +84,8 @@ function fill(selector: string, value: string): void {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function applyGameAction(selector: "#resign-game" | "#stop-game"): void {
-  click(selector);
+function resignGame(): void {
+  click("#resign-game");
   expect(element<HTMLDialogElement>("#confirm-dialog").open).toBe(true);
   click("#confirm-accept");
 }
@@ -191,7 +191,7 @@ it("locks seat selection during a game and restores it after human resignation",
   expect(radios.every((radio) => radio.disabled)).toBe(true);
   expect(engineSelect.disabled).toBe(true);
   expect(resign.disabled).toBe(true);
-  expect(element<HTMLButtonElement>("#stop-game").disabled).toBe(false);
+  expect(document.querySelector("#stop-game")).toBeNull();
 
   session.controller.receive("white", "readyok");
   session.controller.receive(
@@ -221,7 +221,6 @@ it("locks seat selection during a game and restores it after human resignation",
   });
   expect(resign.disabled).toBe(true);
   expect(radios.every((radio) => !radio.disabled)).toBe(true);
-  expect(element<HTMLButtonElement>("#stop-game").disabled).toBe(true);
   expect(engineSelect.disabled).toBe(false);
 });
 
@@ -362,7 +361,7 @@ it("keeps a submitted human move on the board until its position is confirmed", 
   );
 });
 
-it.each(["cancel", "resign", "engineFailed"] as const)(
+it.each(["resign", "engineFailed"] as const)(
   "keeps an unconfirmed human move on the board after %s",
   (termination) => {
     const controller = startHumanGame();
@@ -372,7 +371,7 @@ it.each(["cancel", "resign", "engineFailed"] as const)(
     boardView.setPosition.mockClear();
 
     if (termination === "engineFailed") controller.engineFailed("エンジンが終了しました。");
-    else controller[termination]();
+    else controller.resign();
 
     expect(controller.snapshot.moves).toEqual(["6i6h"]);
     expect(controller.snapshot.boardSnapshots).toHaveLength(0);
@@ -441,10 +440,10 @@ it.each([
   expectActivity();
 });
 
-it("shows cancellation and clears it on the next game", () => {
+it("shows human resignation and clears it on the next game", () => {
   startHumanGame();
-  applyGameAction("#stop-game");
-  expectTermination("中止", "中止", "利用者による中止");
+  resignGame();
+  expectTermination("対局終了", "後手勝ち", "先手の投了");
   element<HTMLButtonElement>("#start-game").click();
   expect(element("#status-heading").textContent).toBe("対局準備中");
   expect(element<HTMLElement>("#game-termination").hidden).toBe(true);
@@ -749,6 +748,7 @@ it("keeps the start position through restart, engine reselection, and a human se
   expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
   const startGame = vi.spyOn(session.controller, "startGame");
   const start = element<HTMLButtonElement>("#start-game");
+  const nextBoard = NEXT_START.split(" ")[0];
   boardView.setPosition.mockClear();
   start.click();
   expect(startGame).toHaveBeenLastCalledWith(
@@ -756,14 +756,19 @@ it("keeps the start position through restart, engine reselection, and a human se
     NEXT_START.split(" ", 2).join(" "),
   );
   expect(boardView.setPosition).toHaveBeenLastCalledWith(NEXT_START, undefined);
-  applyGameAction("#stop-game");
+  session.controller.receive("white", "readyok");
+  session.controller.receive("white", state("w", "ongoing", nextBoard));
+  resignGame();
   start.click();
   expect(startGame).toHaveBeenCalledTimes(2);
   expect(startGame).toHaveBeenLastCalledWith(
     expect.objectContaining({ startPosition: { baseSfen: NEXT_START, moves: [] } }),
     NEXT_START.split(" ", 2).join(" "),
   );
-  applyGameAction("#stop-game");
+  session.controller.receive("white", "readyok");
+  session.controller.receive("white", "readyok");
+  session.controller.receive("white", state("w", "ongoing", nextBoard));
+  resignGame();
 
   selectEngine("PST＋FM");
   expect(element("#start-position-summary").textContent).toBe(NEXT_START);
@@ -1062,9 +1067,9 @@ it("keeps details and rule tabs available for inspection during a game", () => {
   expect(element<HTMLDialogElement>("#settings-dialog").open).toBe(false);
 });
 
-it.each(["#resign-game", "#stop-game"] as const)("does not end a game when %s confirmation is cancelled", (action) => {
+it("does not end a game when resignation confirmation is cancelled", () => {
   const controller = startHumanGame();
-  click(action);
+  click("#resign-game");
   expect(element<HTMLDialogElement>("#confirm-dialog").open).toBe(true);
   expect(controller.snapshot.phase).toBe("playing");
   click("#confirm-cancel");
@@ -1072,13 +1077,12 @@ it.each(["#resign-game", "#stop-game"] as const)("does not end a game when %s co
   expect(controller.snapshot.phase).toBe("playing");
 });
 
-it.each(["finish", "cancel", "failure"])("automatically closes pending confirmation on %s", (event) => {
+it.each(["finish", "failure"])("automatically closes pending confirmation on %s", (event) => {
   const controller = startHumanGame();
   click("#resign-game");
   const dialog = element<HTMLDialogElement>("#confirm-dialog");
   expect(dialog.open).toBe(true);
   if (event === "finish") controller.receive("white", state("b", "draw repetition"));
-  else if (event === "cancel") controller.cancel();
   else controller.engineFailed("エンジンが終了しました。");
   expect(dialog.open).toBe(false);
   const terminalSnapshot = controller.snapshot;
@@ -1086,12 +1090,19 @@ it.each(["finish", "cancel", "failure"])("automatically closes pending confirmat
   expect(controller.snapshot).toEqual(terminalSnapshot);
 });
 
-it("defaults to moves and resizes the graph immediately after showing analysis", () => {
-  expect(element("#tab-kifu").getAttribute("aria-selected")).toBe("true");
-  expect(element<HTMLElement>("#kifu-slot").hidden).toBe(false);
+it("defaults to game controls, switches to moves or the last play tab on start, and stays on the active tab on finish", () => {
+  expect(element("#tab-settings").getAttribute("aria-selected")).toBe("true");
+  expect(element<HTMLElement>("#settings-slot").hidden).toBe(false);
+  expect(element<HTMLElement>("#kifu-slot").hidden).toBe(true);
   expect(element<HTMLElement>("#analysis-slot").hidden).toBe(true);
   expect(element<HTMLElement>("#log-slot").hidden).toBe(true);
   expect(resizeGraph).not.toHaveBeenCalled();
+
+  const controller = startHumanGame();
+  expect(element("#tab-kifu").getAttribute("aria-selected")).toBe("true");
+  expect(element<HTMLElement>("#settings-slot").hidden).toBe(true);
+  expect(element<HTMLElement>("#kifu-slot").hidden).toBe(false);
+
   resizeGraph.mockImplementationOnce(() => {
     expect(element<HTMLElement>("#analysis-slot").hidden).toBe(false);
   });
@@ -1099,10 +1110,34 @@ it("defaults to moves and resizes the graph immediately after showing analysis",
   expect(element("#tab-analysis").getAttribute("aria-selected")).toBe("true");
   expect(element<HTMLElement>("#kifu-slot").hidden).toBe(true);
   expect(resizeGraph).toHaveBeenCalledOnce();
+
+  controller.receive("white", state("b", "draw repetition"));
+  expect(element("#tab-analysis").getAttribute("aria-selected")).toBe("true");
+  expect(element<HTMLElement>("#analysis-slot").hidden).toBe(false);
+
+  click("#tab-settings");
+  expect(element<HTMLElement>("#settings-slot").hidden).toBe(false);
+  expect(element<HTMLElement>("#analysis-slot").hidden).toBe(true);
+  click("#start-game");
+  expect(element("#tab-analysis").getAttribute("aria-selected")).toBe("true");
+  expect(element<HTMLElement>("#analysis-slot").hidden).toBe(false);
+  expect(resizeGraph).toHaveBeenCalledTimes(2);
+
   click("#tab-log");
   expect(element<HTMLElement>("#analysis-slot").hidden).toBe(true);
   expect(element<HTMLElement>("#log-slot").hidden).toBe(false);
-  expect(resizeGraph).toHaveBeenCalledOnce();
+  expect(resizeGraph).toHaveBeenCalledTimes(2);
+});
+
+it("returns to game controls and focuses detailed settings when leaving the position editor from another tab", () => {
+  declare(sessions[0]!.controller, "white", RULES);
+  openPositionEditor();
+  click("#tab-kifu");
+  expect(element<HTMLElement>("#settings-slot").hidden).toBe(true);
+  click("#position-editor-cancel");
+  expect(element("#tab-settings").getAttribute("aria-selected")).toBe("true");
+  expect(element<HTMLElement>("#settings-slot").hidden).toBe(false);
+  expect(document.activeElement).toBe(element("#open-settings"));
 });
 
 it("keeps both seat bars beside the board and reverses them on a board flip", () => {
@@ -1129,7 +1164,7 @@ it.each([
   await Promise.resolve();
   expect(banner.hidden).toBe(false);
   expect(banner.textContent).toBe(message);
-  applyGameAction("#stop-game");
+  resignGame();
   expect(banner.hidden).toBe(true);
 });
 
@@ -1145,8 +1180,8 @@ it("localizes the header, right tabs, detailed settings, rules, and search label
   expect(element("h1").textContent).toBe("minase Chu Shogi");
   expect(element("#language-en").getAttribute("aria-pressed")).toBe("true");
   expect(element("#connection-state").textContent).toBe("Loading engine…");
-  expect([...document.querySelectorAll(".game-tabs [role=tab]")].map((node) => node.textContent))
-    .toEqual(["Moves", "Analysis & evaluation", "Connection log"]);
+  expect([...document.querySelectorAll(".game-tabs > .tab-list > [role=tab]")].map((node) => node.textContent))
+    .toEqual(["Game", "Moves", "Analysis", "Log"]);
   expect(element("#open-settings").textContent).toBe("Detailed settings…");
   click("#open-settings");
   expect([...document.querySelectorAll("#settings-dialog > fieldset > legend")].map((node) => node.textContent))

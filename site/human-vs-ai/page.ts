@@ -47,10 +47,14 @@ import type { EngineInputs } from "../shared/state";
 import type { GameSettings } from "../shared/types";
 
 const GAME_TABS = [
+  { id: "settings", label: { ja: "対局", en: "Game" } },
   { id: "kifu", label: { ja: "棋譜", en: "Moves" } },
-  { id: "analysis", label: { ja: "解析・評価値", en: "Analysis & evaluation" } },
-  { id: "log", label: { ja: "接続ログ", en: "Connection log" } },
+  { id: "analysis", label: { ja: "解析", en: "Analysis" } },
+  { id: "log", label: { ja: "ログ", en: "Log" } },
 ] as const;
+
+type GameTabId = (typeof GAME_TABS)[number]["id"];
+type PlayTabId = Exclude<GameTabId, "settings">;
 
 export function mountHumanVsAiPage(
   root: HTMLDivElement,
@@ -93,15 +97,15 @@ export function mountHumanVsAiPage(
     <div class="workspace">
       ${boardPanelTemplate()}
       <aside class="side-column" aria-label="${tr({ ja: "対局情報", en: "Game information" })}">
-        <div id="settings-slot"></div>
-        <section class="card game-tabs" aria-label="${tr({ ja: "対局の詳細", en: "Game details" })}">
-          <div class="tab-list" role="tablist" aria-label="${tr({ ja: "対局の詳細", en: "Game details" })}">
+        <section class="card game-tabs" aria-label="${tr({ ja: "対局情報", en: "Game information" })}">
+          <div class="tab-list" role="tablist" aria-label="${tr({ ja: "対局情報", en: "Game information" })}">
             ${GAME_TABS.map(({ id, label }, index) => `
               <button id="tab-${id}" type="button" role="tab" aria-controls="${id}-slot"
                 aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${tr(label)}</button>
             `).join("")}
           </div>
-          <div id="kifu-slot" role="tabpanel" aria-labelledby="tab-kifu" tabindex="0">
+          <div id="settings-slot" role="tabpanel" aria-labelledby="tab-settings" tabindex="0"></div>
+          <div id="kifu-slot" role="tabpanel" aria-labelledby="tab-kifu" tabindex="0" hidden>
             ${kifuTemplate()}
           </div>
           <div id="analysis-slot" role="tabpanel" aria-labelledby="tab-analysis" tabindex="0" hidden>
@@ -158,7 +162,7 @@ export function mountHumanVsAiPage(
 
   const kifuPanel = createKifuPanel(root, () => kifu, navigateTo);
   const evalGraph = createEvalGraph(root, () => kifu, navigateTo);
-  bindGameTabs(root, () => evalGraph.resize());
+  const gameTabs = bindGameTabs(root, () => evalGraph.resize());
 
   boardPanel.bindBoardControls();
   kifuPanel.bindKifuControls();
@@ -219,12 +223,6 @@ export function mountHumanVsAiPage(
         settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
       }
     });
-    settingsPanel.bindGameControls(() => confirmDialog.open({
-      title: tr({ ja: "対局を中止しますか？", en: "Abort the game?" }),
-      description: tr({ ja: "勝敗を付けずに対局を終了します。", en: "End the game without a winner." }),
-      confirmLabel: tr({ ja: "中止", en: "Abort" }),
-      onAccept: () => requireSession().controller.cancel(),
-    }));
     settingsPanel.bindHumanControls({
       resign: () => confirmDialog.open({
         title: tr({ ja: "投了しますか？", en: "Resign the game?" }),
@@ -259,6 +257,7 @@ export function mountHumanVsAiPage(
         } else {
           boardPanel.render(kifu);
         }
+        gameTabs.select("settings");
         settingsPanel.setEditingPosition(false);
       },
     });
@@ -373,6 +372,7 @@ export function mountHumanVsAiPage(
     if (isGameKifu) updateGameKifu(snapshot);
     renderClocks();
     renderAll(starting);
+    if (starting) gameTabs.selectPlayTab();
   }
 
   function updateGameKifu(snapshot: GameSnapshot): void {
@@ -470,30 +470,43 @@ export function mountHumanVsAiPage(
   }
 }
 
-function bindGameTabs(root: ParentNode, resizeGraph: () => void): void {
+interface GameTabs {
+  select(id: GameTabId): void;
+  selectPlayTab(): void;
+}
+
+function bindGameTabs(root: ParentNode, resizeGraph: () => void): GameTabs {
   const tabs = GAME_TABS.map(({ id }) => ({
     id,
     button: queryElement<HTMLButtonElement>(`#tab-${id}`, root),
     panel: queryElement<HTMLElement>(`#${id}-slot`, root),
   }));
   let selected = 0;
+  let lastPlayTab: PlayTabId = "kifu";
 
-  function selectTab(index: number): void {
+  function selectIndex(index: number): void {
+    const next = tabs[index];
+    if (next.id !== "settings") lastPlayTab = next.id;
     if (selected === index) return;
     const current = tabs[selected];
     current.button.setAttribute("aria-selected", "false");
     current.button.tabIndex = -1;
     current.panel.hidden = true;
     selected = index;
-    const next = tabs[selected];
     next.button.setAttribute("aria-selected", "true");
     next.button.tabIndex = 0;
     next.panel.hidden = false;
     if (next.id === "analysis") resizeGraph();
   }
 
+  function select(id: GameTabId): void {
+    const index = tabs.findIndex((tab) => tab.id === id);
+    if (index === -1) throw new Error(`Unknown game tab: ${id}`);
+    selectIndex(index);
+  }
+
   for (const [index, { button }] of tabs.entries()) {
-    button.addEventListener("click", () => selectTab(index));
+    button.addEventListener("click", () => selectIndex(index));
     button.addEventListener("keydown", (event) => {
       let next: number;
       switch (event.key) {
@@ -504,10 +517,17 @@ function bindGameTabs(root: ParentNode, resizeGraph: () => void): void {
         default: return;
       }
       event.preventDefault();
-      selectTab(next);
+      selectIndex(next);
       tabs[next].button.focus();
     });
   }
+
+  return {
+    select,
+    selectPlayTab(): void {
+      select(lastPlayTab);
+    },
+  };
 }
 
 const YOU = tr({ ja: "あなた", en: "You" });

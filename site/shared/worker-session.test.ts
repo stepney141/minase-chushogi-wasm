@@ -72,16 +72,17 @@ it.each([
   close();
 });
 
-it.each([false, true])("drains cancelled setup before the next game with ponder=%s", (ponder) => {
+it.each([false, true])("drains a resigned game before the next game with ponder=%s", (ponder) => {
   const { controller, worker, settings, close } = connect("nnue", ponder);
   worker.flush();
   controller.startGame(settings, INITIAL_BOARD);
-  controller.cancel();
-  expect(worker.requests.slice(-2)).toEqual([{ type: "line", line: "gameover" }, { type: "line", line: "isready" }]);
+  worker.flush();
+  controller.resign();
+  expect(worker.requests.slice(-2)).toEqual([{ type: "line", line: "gameover win" }, { type: "line", line: "isready" }]);
   controller.startGame(settings, INITIAL_BOARD);
   worker.deliver({ type: "line", line: "bestmove 6i6h" });
   worker.flush();
-  expect(worker.requests.filter((request) => request.type === "line" && request.line === "usinewgame")).toHaveLength(1);
+  expect(worker.requests.filter((request) => request.type === "line" && request.line === "usinewgame")).toHaveLength(2);
   expect(controller.snapshot).toMatchObject({ phase: "playing", turnActivity: "awaiting-human-move", moves: [] });
   expect(worker.terminated).toBe(false);
   close();

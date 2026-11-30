@@ -36,7 +36,6 @@ export interface SettingsPanel {
   bindStartPositionEditor(edit: (rules: string) => void): void;
   setStartPosition(position: StartPosition): void;
   setEditingPosition(editing: boolean): void;
-  bindGameControls(stop: () => void): void;
   bindHumanControls(controls: {
     resign: () => void;
     changeHumanSeat: (seat: Seat) => void;
@@ -83,7 +82,6 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
         <div class="game-actions">
           <button id="start-game" class="primary-button" type="submit" disabled>${tr({ ja: "新規対局", en: "New game" })}</button>
           <button id="resign-game" class="secondary-button" type="button" disabled>${tr({ ja: "投了", en: "Resign" })}</button>
-          <button id="stop-game" class="secondary-button" type="button" disabled>${tr({ ja: "中止", en: "Abort" })}</button>
         </div>
       </form>
       <dialog id="settings-dialog" class="modal settings-dialog" aria-labelledby="settings-dialog-heading">
@@ -188,7 +186,6 @@ export function createSettingsPanel(
   ] as const;
   const status = queryElement<HTMLElement>("#settings-status", root);
   const startButton = queryElement<HTMLButtonElement>("#start-game", root);
-  const stopButton = queryElement<HTMLButtonElement>("#stop-game", root);
   const resignButton = queryElement<HTMLButtonElement>("#resign-game", form);
   const editPositionButton = queryElement<HTMLButtonElement>("#edit-start-position", root);
   const positionSummary = queryElement<HTMLElement>("#start-position-summary", root);
@@ -279,9 +276,8 @@ export function createSettingsPanel(
   }
 
   function updateControls(): void {
-    const canStop = phase === "starting" || phase === "playing";
-    const locked = canStop || editingPosition;
-    stopButton.disabled = !canStop || editingPosition;
+    const inGame = phase === "starting" || phase === "playing";
+    const locked = inGame || editingPosition;
     editPositionButton.disabled = locked;
     resignButton.disabled = phase !== "playing" || editingPosition;
     for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -357,9 +353,6 @@ export function createSettingsPanel(
       editingPosition = editing;
       updateControls();
       if (!editing) openButton.focus();
-    },
-    bindGameControls(stop): void {
-      stopButton.addEventListener("click", stop);
     },
     bindHumanControls({ resign, changeHumanSeat }): void {
       resignButton.addEventListener("click", resign);

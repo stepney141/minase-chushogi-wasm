@@ -343,13 +343,12 @@ describe("USI ponder contracts", () => {
     expect(controller.snapshot.clock?.running?.seat).toBe("white");
   });
 
-  it.each(["cancel", "resign", "timeout"] as const)(
+  it.each(["resign", "timeout"] as const)(
     "discards ponder on %s without waiting for an unsolicited bestmove",
     (ending) => {
       const { controller, harness } = ponderingSingle(CLOCK_SETTINGS);
       harness.clear();
-      if (ending === "cancel") controller.cancel();
-      else if (ending === "resign") controller.resign();
+      if (ending === "resign") controller.resign();
       else vi.advanceTimersByTime(1_501);
       expect(harness.lines("white").some((line) => line.startsWith("gameover"))).toBe(true);
       expect(controller.snapshot.phase).toBe("finished");
@@ -366,7 +365,7 @@ describe("USI ponder contracts", () => {
   it("keeps an already requested stop response out of an immediately started game", () => {
     const { controller, harness } = ponderingSingle();
     controller.submitHumanMove("8i8h");
-    controller.cancel();
+    controller.resign();
     expect(harness.lines("white")).toContain("stop");
     controller.startGame(SINGLE_SETTINGS, `${BOARD} b`);
     controller.receive("white", "info string stop external");
@@ -383,12 +382,12 @@ describe("USI ponder contracts", () => {
     expect(controller.snapshot.moves).toEqual([]);
   });
 
-  it("drains a pending forecast query when cancellation is followed by an immediate restart", () => {
+  it("drains a pending forecast query when resignation is followed by an immediate restart", () => {
     const { controller } = connect();
     startSingle(controller);
     humanFirstMove(controller);
     whitePrediction(controller);
-    controller.cancel();
+    controller.resign();
     controller.startGame(SINGLE_SETTINGS, `${BOARD} b`);
     controller.receive("white", state("w", PREDICTED_BOARD));
     controller.receive("white", "readyok");
@@ -401,51 +400,4 @@ describe("USI ponder contracts", () => {
     expect(controller.snapshot.turnActivity).toBe("awaiting-human-move");
     expect(controller.snapshot.moves).toEqual([]);
   });
-
-  it.each([
-    { alreadyReceived: 0, ponder: true },
-    { alreadyReceived: 1, ponder: true },
-    { alreadyReceived: 2, ponder: true },
-    { alreadyReceived: 0, ponder: false },
-    { alreadyReceived: 1, ponder: false },
-    { alreadyReceived: 2, ponder: false },
-  ])(
-    "keeps cancelled setup replies separate with $alreadyReceived old replies received and ponder=$ponder",
-    ({ alreadyReceived, ponder }) => {
-      const { controller, harness } = connect();
-      const nextSettings: GameSettings = {
-        ...SINGLE_SETTINGS,
-        seats: { black: { kind: "human" }, white: { kind: "engine", usiHash: 32, ponder } },
-      };
-      harness.clear();
-      controller.startGame(SINGLE_SETTINGS, `${BOARD} b`);
-      controller.cancel();
-      controller.startGame(nextSettings, `${BOARD} b`);
-      for (let index = 0; index < alreadyReceived; index += 1) {
-        controller.receive("white", "readyok");
-      }
-      controller.cancel();
-      controller.startGame(nextSettings, `${BOARD} b`);
-
-      // Each cancelled setup has its setup reply and its gameover boundary;
-      // only the fifth readyok belongs to the third game's setup.
-      expect(harness.lines("white").filter((line) => line === "isready")).toHaveLength(5);
-      harness.clear();
-      for (let index = alreadyReceived; index < 4; index += 1) {
-        controller.receive("white", "readyok");
-        expect(harness.sent).toEqual([]);
-        expect(controller.snapshot.phase).toBe("starting");
-        expect(controller.snapshot.currentBoard).toBeUndefined();
-      }
-
-      controller.receive("white", "readyok");
-      expect(harness.lines("white")).toEqual(["usinewgame", "position startpos", "state"]);
-      controller.receive("white", state("b"));
-      controller.receive("white", state("b"));
-      controller.receive("white", "moves 6i6h");
-      expect(controller.snapshot.turnActivity).toBe("awaiting-human-move");
-      expect(controller.snapshot.moves).toEqual([]);
-      expect(controller.snapshot.ponderingSeats ?? []).toEqual([]);
-    },
-  );
 });

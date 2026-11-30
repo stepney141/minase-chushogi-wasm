@@ -372,33 +372,12 @@ export class GameController {
     }
   }
 
-  cancel(): void {
-    this.#cancel(tr({ ja: "利用者による中止", en: "Aborted by the user" }));
-  }
-
   #rejectStart(seat: Seat, reason: string): void {
     const message = tr({
       ja: `開始局面が拒否されました: ${seat}: ${reason}`,
       en: `Start position rejected by ${seat}: ${reason}`,
     });
     this.#observer.diagnostic(message);
-    this.#cancel(message);
-  }
-
-  #cancel(reason: string): void {
-    if (
-      this.#phase !== "awaiting-ready" &&
-      this.#phase !== "awaiting-start-state" &&
-      this.#phase !== "awaiting-turn-state" &&
-      this.#phase !== "awaiting-moves" &&
-      this.#phase !== "awaiting-ponder-state" &&
-      this.#phase !== "awaiting-ponder-moves" &&
-      this.#phase !== "awaiting-ponder-stop" &&
-      this.#phase !== "awaiting-human-move" &&
-      this.#phase !== "searching"
-    ) {
-      return;
-    }
     this.#clearPonder();
     this.#sendGameover("gameover");
     this.#clearDeadline();
@@ -408,8 +387,8 @@ export class GameController {
     this.#phase = "finished";
     this.#activeSeat = undefined;
     this.#legalMoves = undefined;
-    this.#outcome = { kind: "cancelled", reason };
-    this.#terminationReason = reason;
+    this.#outcome = { kind: "cancelled", reason: message };
+    this.#terminationReason = message;
     this.#emit();
   }
 
@@ -805,8 +784,7 @@ export class GameController {
   }
 
   #sendGameover(line: string): void {
-    // A cancelled setup still owes its own readyok in addition to this barrier.
-    this.#drainingReady += this.#phase === "awaiting-ready" ? 2 : 1;
+    this.#drainingReady += 1;
     this.#observer.send(this.#engineSeat, line);
     this.#observer.send(this.#engineSeat, "isready");
   }

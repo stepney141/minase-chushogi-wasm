@@ -209,7 +209,6 @@ describe("game boundaries without ponder", () => {
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
   it.each([
-    { ending: "cancel", command: "gameover", outcome: { kind: "cancelled", reason: "利用者による中止" } },
     { ending: "human resignation", command: "gameover win", outcome: { kind: "win", winner: "white", reason: "先手の投了" } },
     { ending: "engine resignation", command: "gameover lose", outcome: { kind: "win", winner: "black", reason: "後手の投了" } },
     { ending: "timeout", command: "gameover lose", outcome: { kind: "win", winner: "black", reason: "後手の時間切れ" } },
@@ -224,8 +223,7 @@ describe("game boundaries without ponder", () => {
       receive("moves 6d6e");
     }
     observer.send.mockClear();
-    if (ending === "cancel") game.cancel();
-    else if (ending === "human resignation") game.resign();
+    if (ending === "human resignation") game.resign();
     else if (ending === "engine resignation") receive("bestmove resign");
     else if (ending === "timeout") vi.advanceTimersByTime(1_500);
     else receive(state("w", AFTER_HUMAN, "draw repetition"));

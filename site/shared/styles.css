@@ -35,10 +35,6 @@
   }
 }
 
-.settings-panel {
-  margin-bottom: 0;
-}
-
 #settings-heading,
 .settings-dialog-header h2 {
   margin: 0;
@@ -105,9 +101,12 @@
   opacity: 0.65;
 }
 
-.settings-form :is(.input-segments label, [data-quick-time]),
-.game-tabs [role="tab"] {
+.settings-form :is(.input-segments label, [data-quick-time]) {
   flex: 1;
+}
+
+.game-tabs > .tab-list > [role="tab"] {
+  flex: 1 1 auto;
 }
 
 .settings-overview {
@@ -177,12 +176,12 @@
   min-height: auto;
 }
 
-.game-tabs [role="tabpanel"] {
+.game-tabs > [role="tabpanel"] {
   min-width: 0;
   margin-top: 12px;
 }
 
-.game-tabs :is(.card, .log-panel) {
+.game-tabs :is(.settings-panel, .card, .log-panel) {
   margin: 0;
   padding: 0;
   border: 0;
