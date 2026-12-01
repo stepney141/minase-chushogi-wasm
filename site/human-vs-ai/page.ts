@@ -497,9 +497,17 @@ export function mountHumanVsAiPage(
   }
 
   function renderAnalysis(): void {
+    const duringGame = gameSnapshot?.phase === "starting" || gameSnapshot?.phase === "playing";
     analysisPanel.render({
       ...analysisSnapshot,
       enabled: analysisEnabled(),
+      controlsHidden: duringGame,
+      disabledReason: duringGame
+        ? tr({
+            ja: "局面解析は対局終了後に利用できます。",
+            en: "Position analysis is available after the game.",
+          })
+        : undefined,
       multiPv: analysisMultiPv,
       multiPvMax: analysisMultiPvMax,
     });

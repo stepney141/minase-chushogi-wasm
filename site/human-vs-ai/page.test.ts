@@ -1426,6 +1426,35 @@ it.each(["position editor", "new game", "change of seat", "change of evaluation"
   },
 );
 
+it("hides the analysis controls with a notice during a game and restores them after termination", () => {
+  const { controller } = sessions[0]!;
+  declare(controller, "white", RULES);
+  click("#tab-kifu");
+  const toggle = element<HTMLButtonElement>("#analysis-toggle");
+  const multiPvField = element<HTMLElement>(".analysis-multipv-field");
+  const notice = element("#analysis-notice");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([false, false]);
+  expect(notice.textContent).toBe("");
+
+  click("#tab-settings");
+  click("#start-game");
+  expect(controller.snapshot.phase).toBe("starting");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([true, true]);
+  expect(notice.textContent).toBe("局面解析は対局終了後に利用できます。");
+
+  controller.receive("white", "readyok");
+  controller.receive("white", state("b", "ongoing"));
+  expect(controller.snapshot.phase).toBe("playing");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([true, true]);
+  expect(notice.textContent).toBe("局面解析は対局終了後に利用できます。");
+
+  controller.receive("white", state("b", "draw repetition"));
+  expect(controller.snapshot.phase).toBe("finished");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([false, false]);
+  expect(toggle.disabled).toBe(false);
+  expect(notice.textContent).toBe("");
+});
+
 it("localizes the header, right tabs, detailed settings, rules, and search labels in English", async () => {
   // Language is set once per module instance, so the English mount needs fresh modules.
   vi.resetModules();
@@ -1453,4 +1482,8 @@ it("localizes the header, right tabs, detailed settings, rules, and search label
   click("#tab-kifu");
   expect([...document.querySelectorAll("#white-search dt")].map((node) => node.textContent))
     .toEqual(["Depth", "Score", "Nodes", "NPS"]);
+  click("#tab-settings");
+  click("#start-game");
+  expect(element<HTMLButtonElement>("#analysis-toggle").hidden).toBe(true);
+  expect(element("#analysis-notice").textContent).toBe("Position analysis is available after the game.");
 });
