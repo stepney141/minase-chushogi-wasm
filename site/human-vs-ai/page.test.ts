@@ -1173,13 +1173,29 @@ function commitNumber(selector: string, value: string): void {
   element(selector).dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-it("toggles position analysis and applies MultiPV and hash changes through the ready barriers", () => {
+function finishHumanGame(board = INITIAL_BOARD_SFEN.split(" ")[0]): void {
+  const { controller } = sessions[0]!;
+  if (controller.snapshot.phase === "idle") declareResources(controller, "white");
+  click("#tab-settings");
+  click("#start-game");
+  controller.receive("white", "readyok");
+  controller.receive("white", state("b", "ongoing", board));
+  controller.receive("white", state("b", "draw repetition", board));
+  controller.receive("white", "readyok");
+}
+
+it("toggles position analysis after a game and applies MultiPV and hash changes through the ready barriers", () => {
   const { controller, sent } = sessions[0]!;
   const toggle = element<HTMLButtonElement>("#analysis-toggle");
   const columns = element<HTMLElement>(".search-columns");
+  expect(toggle.hidden).toBe(true);
   expect(toggle.disabled).toBe(true);
   declareResources(controller, "white");
   click("#tab-kifu");
+  expect(toggle.hidden).toBe(true);
+  expect(toggle.disabled).toBe(true);
+  finishHumanGame();
+  expect(toggle.hidden).toBe(false);
   expect(toggle.disabled).toBe(false);
   click("#analysis-toggle");
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
@@ -1224,7 +1240,7 @@ it("tracks the displayed move and ranks a canonical loaded move while preserving
     `position sfen ${CUSTOM_START} moves 1l2l= 1a2a`,
     `${LOADED_FINAL} b - 43 -`, LOADED_BOARDS, ["1l2l", "1a2a"],
   );
-  click("#tab-kifu");
+  finishHumanGame(LOADED_FINAL);
   click("#first-position");
   commitNumber("#analysis-multipv", "25");
   click("#analysis-toggle");
@@ -1258,18 +1274,13 @@ it("tracks the displayed move and ranks a canonical loaded move while preserving
 });
 
 it.each(["success", "failure"])("revalidates loaded moves and ignores an obsolete %s response", async (oldReply) => {
-  const { controller, sent } = sessions[0]!;
+  const { controller } = sessions[0]!;
   declareResources(controller, "white");
   await applyLoadedPosition();
-  click("#tab-kifu");
-  click("#analysis-toggle");
-  controller.receive("white", "readyok");
-  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
 
   const preview = { sfen: `${LOADED_FINAL} b - 43 -`, boards: LOADED_BOARDS, canonicalMoves: ["1l2l", "1a2a"] };
   const stale = Promise.withResolvers<typeof preview>();
   vi.mocked(fetchPositionPreview).mockReturnValueOnce(stale.promise).mockResolvedValueOnce(preview);
-  click("#tab-settings");
   click("#open-settings");
   click('[data-rule-preset="lishogi"]');
   click('[data-rule-preset="hachu"]');
@@ -1277,47 +1288,42 @@ it.each(["success", "failure"])("revalidates loaded moves and ignores an obsolet
     [CUSTOM_START, ["1l2l", "1a2a"], "L1,L2,P0,P3,R1,E1,E3"],
     [CUSTOM_START, ["1l2l", "1a2a"], "L1,L3,P0,P5,P6,R2,E1,E2"],
   ]);
-  expect(sent.slice(-2).map(({ line }) => line)).toEqual(["gameover", "isready"]);
   await vi.advanceTimersByTimeAsync(0);
-  controller.receive("white", "readyok");
-  expect(sent.map(({ line }) => line)).toContain("setoption name RuleSet value L1,L3,P0,P5,P6,R2,E1,E2");
-  controller.receive("white", "readyok");
-  controller.receive("white", state("b", "ongoing", LOADED_FINAL).replace(RULES, "L1,L3,P0,P5,P6,R2,E1,E2"));
-  expect(sent.at(-1)?.line).toBe("go infinite");
 
-  const sentCount = sent.length;
   boardView.setPosition.mockClear();
   if (oldReply === "success") stale.resolve({ ...preview, boards: LOADED_BOARDS.slice().reverse() });
   else stale.reject(new Error("Obsolete move rejection"));
   await vi.advanceTimersByTimeAsync(0);
   expect(boardView.setPosition).not.toHaveBeenCalled();
-  expect(element("#analysis-status").textContent).toBe("解析中");
-  expect(sent).toHaveLength(sentCount);
+  click("#close-settings");
+  click("#start-game");
+  expect(controller.snapshot.phase).toBe("starting");
 });
 
-it("shows the latest rules validation error and retries after a valid rule change", async () => {
+it("blocks starting on a loaded-move validation error and retries after a valid rule change", async () => {
   const { controller, sent } = sessions[0]!;
   declareResources(controller, "white");
   await applyLoadedPosition();
-  click("#tab-kifu");
-  click("#analysis-toggle");
-  controller.receive("white", "readyok");
-  controller.receive("white", state("b", "ongoing", LOADED_FINAL));
   vi.mocked(fetchPositionPreview).mockRejectedValueOnce(new Error("読み込み棋譜の2手目が不合法です。"));
-  click("#tab-settings");
   click("#open-settings");
   click('[data-rule-preset="lishogi"]');
   await vi.advanceTimersByTimeAsync(0);
-  expect(element("#analysis-played-summary").textContent).toBe("読み込み棋譜の2手目が不合法です。");
+  click("#close-settings");
   const sentCount = sent.length;
-  controller.receive("white", "readyok");
+  click("#start-game");
+  expect(element("#settings-status").textContent).toContain("読み込み棋譜の2手目が不合法です。");
   expect(sent).toHaveLength(sentCount);
+  expect(controller.snapshot.phase).toBe("ready");
+
   vi.mocked(fetchPositionPreview).mockResolvedValueOnce({
     sfen: `${LOADED_FINAL} b - 43 -`, boards: LOADED_BOARDS, canonicalMoves: ["1l2l", "1a2a"],
   });
+  click("#open-settings");
   click('[data-rule-preset="federation"]');
   await vi.advanceTimersByTimeAsync(0);
-  expect(sent.slice(-2).map(({ line }) => line)).toEqual([LOADED_COMMAND, "state"]);
+  click("#close-settings");
+  click("#start-game");
+  expect(controller.snapshot.phase).toBe("starting");
 });
 
 it("uses the recorded rules after a game and disables analysis after an engine failure", () => {
@@ -1396,8 +1402,7 @@ it("preserves a loaded-move validation error when the position editor applies an
 
 it("keeps live analysis running when re-selecting the already displayed position", () => {
   const { controller, sent } = sessions[0]!;
-  declareResources(controller, "white");
-  click("#tab-kifu");
+  finishHumanGame();
   click("#analysis-toggle");
   controller.receive("white", "readyok");
   controller.receive("white", state("b"));
@@ -1410,9 +1415,7 @@ it("keeps live analysis running when re-selecting the already displayed position
 
 it.each(["position editor", "new game", "change of seat", "change of evaluation"])(
   "turns analysis off for %s", (action) => {
-    const { controller } = sessions[0]!;
-    declareResources(controller, "white");
-    click("#tab-kifu");
+    finishHumanGame();
     click("#analysis-toggle");
     click("#tab-settings");
     if (action === "position editor") openPositionEditor();
@@ -1426,15 +1429,19 @@ it.each(["position editor", "new game", "change of seat", "change of evaluation"
   },
 );
 
-it("hides the analysis controls with a notice during a game and restores them after termination", () => {
+it("hides the analysis controls with a notice before and during a game and restores them after termination", () => {
   const { controller } = sessions[0]!;
-  declare(controller, "white", RULES);
   click("#tab-kifu");
   const toggle = element<HTMLButtonElement>("#analysis-toggle");
   const multiPvField = element<HTMLElement>(".analysis-multipv-field");
   const notice = element("#analysis-notice");
-  expect([toggle.hidden, multiPvField.hidden]).toEqual([false, false]);
-  expect(notice.textContent).toBe("");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([true, true]);
+  expect(notice.textContent).toBe("局面解析は対局終了後に利用できます。");
+
+  declare(controller, "white", RULES);
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([true, true]);
+  expect(toggle.disabled).toBe(true);
+  expect(notice.textContent).toBe("局面解析は対局終了後に利用できます。");
 
   click("#tab-settings");
   click("#start-game");
@@ -1453,6 +1460,13 @@ it("hides the analysis controls with a notice during a game and restores them af
   expect([toggle.hidden, multiPvField.hidden]).toEqual([false, false]);
   expect(toggle.disabled).toBe(false);
   expect(notice.textContent).toBe("");
+
+  click("#tab-settings");
+  openPositionEditor();
+  click("#position-editor-apply");
+  expect([toggle.hidden, multiPvField.hidden]).toEqual([true, true]);
+  expect(toggle.disabled).toBe(true);
+  expect(notice.textContent).toBe("局面解析は対局終了後に利用できます。");
 });
 
 it("localizes the header, right tabs, detailed settings, rules, and search labels in English", async () => {
@@ -1482,6 +1496,8 @@ it("localizes the header, right tabs, detailed settings, rules, and search label
   click("#tab-kifu");
   expect([...document.querySelectorAll("#white-search dt")].map((node) => node.textContent))
     .toEqual(["Depth", "Score", "Nodes", "NPS"]);
+  expect(element<HTMLButtonElement>("#analysis-toggle").hidden).toBe(true);
+  expect(element("#analysis-notice").textContent).toBe("Position analysis is available after the game.");
   click("#tab-settings");
   click("#start-game");
   expect(element<HTMLButtonElement>("#analysis-toggle").hidden).toBe(true);

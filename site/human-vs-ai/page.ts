@@ -491,18 +491,18 @@ export function mountHumanVsAiPage(
   }
 
   function analysisEnabled(): boolean {
-    return !editingPosition && gameSnapshot !== undefined && gameSnapshot.engineUsable &&
+    return isGameKifu && !editingPosition && gameSnapshot !== undefined && gameSnapshot.engineUsable &&
       gameSnapshot.engines[engineSeat].handshakeComplete &&
-      (gameSnapshot.phase === "ready" || gameSnapshot.phase === "finished");
+      gameSnapshot.phase === "finished";
   }
 
   function renderAnalysis(): void {
-    const duringGame = gameSnapshot?.phase === "starting" || gameSnapshot?.phase === "playing";
+    const afterGame = isGameKifu && gameSnapshot?.phase === "finished";
     analysisPanel.render({
       ...analysisSnapshot,
       enabled: analysisEnabled(),
-      controlsHidden: duringGame,
-      disabledReason: duringGame
+      controlsHidden: !afterGame,
+      disabledReason: !afterGame
         ? tr({
             ja: "局面解析は対局終了後に利用できます。",
             en: "Position analysis is available after the game.",
@@ -569,19 +569,10 @@ export function mountHumanVsAiPage(
 
   function syncAnalysis(): void {
     if (!analysisEnabled()) return;
-    if (ruleValidationPending) {
-      applyAnalysisSnapshot({ active: true, run: { kind: "preparing" } });
-      return;
-    }
-    if (ruleValidationError !== undefined) {
-      applyAnalysisSnapshot({ active: true, run: { kind: "error", message: ruleValidationError } });
-      return;
-    }
     const config = settingsPanel.readAnalysisConfig();
-    const ruleSet = isGameKifu ? gameRuleSet : config.ruleSet;
-    if (ruleSet === undefined) throw new Error("The recorded game is missing its rule set.");
+    if (gameRuleSet === undefined) throw new Error("The recorded game is missing its rule set.");
     const target = buildAnalysisTarget(kifu, displayedMoves(), startDraft.canonicalMoves);
-    requireSession().controller.startAnalysis({ ...config, ruleSet, multiPv: analysisMultiPv, target });
+    requireSession().controller.startAnalysis({ ...config, ruleSet: gameRuleSet, multiPv: analysisMultiPv, target });
   }
 
   async function revalidateLoadedMoves(): Promise<void> {
@@ -591,14 +582,7 @@ export function mountHumanVsAiPage(
     const { ruleSet } = settingsPanel.readAnalysisConfig();
     ruleValidationError = undefined;
     ruleValidationPending = moves.length > 0;
-    if (!ruleValidationPending) {
-      if (analysisActive) syncAnalysis();
-      return;
-    }
-    if (analysisActive) {
-      requireSession().controller.stopAnalysis();
-      syncAnalysis();
-    }
+    if (!ruleValidationPending) return;
 
     function isCurrent(): boolean {
       return revision === ruleValidationRevision && !isGameKifu && startDraft === draft &&
@@ -612,7 +596,6 @@ export function mountHumanVsAiPage(
       if (!isCurrent()) return;
       ruleValidationPending = false;
       ruleValidationError = error instanceof Error ? error.message : String(error);
-      if (analysisActive) syncAnalysis();
       return;
     }
     if (!isCurrent()) return;

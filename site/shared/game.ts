@@ -512,8 +512,21 @@ export class GameController {
   }
 
   startAnalysis(request: AnalysisRequest): void {
-    if (!this.#canStart()) {
+    if (!this.#engineUsable || !this.#engines[this.#engineSeat].handshakeComplete) {
       this.#emitAnalysis({ active: false, run: { kind: "error", message: engineUnavailable() } });
+      return;
+    }
+    if (this.#phase !== "finished") {
+      this.#emitAnalysis({
+        active: false,
+        run: {
+          kind: "error",
+          message: tr({
+            ja: "局面解析は対局終了後に利用できます。",
+            en: "Position analysis is available after the game.",
+          }),
+        },
+      });
       return;
     }
     const { target } = request;
@@ -638,6 +651,7 @@ export class GameController {
       this.#prepareGame();
       return;
     }
+    if (this.#phase !== "finished") return;
     if (barrier.kind === "analysis-configure" && !barrier.failed && this.#pendingAnalysis !== undefined) {
       // A newer target can use the settings acknowledged by this barrier.
       this.#appliedAnalysisConfig = barrier.config;
