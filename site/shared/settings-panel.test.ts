@@ -213,6 +213,7 @@ describe("rule selection", () => {
     const mode = { humanSeat: "black", engineNames: EVALUATIONS, assignment: { white: EVALUATIONS[0] } } as const;
     document.body.innerHTML = settingsFieldsTemplate(mode);
     const panel = createSettingsPanel(document.body, mode);
+    expect(element("#settings-summary").textContent).toBe("規則未選択 · 1000ms");
     const settings = createDefaultGameSettings(FEDERATION, "white");
     panel.render(settings, undefined);
     element<HTMLButtonElement>("#open-settings").click();
@@ -294,6 +295,23 @@ describe("engine settings", () => {
     element<HTMLInputElement>("#byoyomi-seconds").value = String(byoyomi);
     submit();
     expect(start.mock.calls[0][0].timeControl).toEqual({ kind: "clock", mainTimeMs: main * 1000, byoyomiMs: byoyomi * 1000 });
+  });
+
+  it("reopens details and rejects a negative seconds field even with positive minutes", () => {
+    const { start } = setup();
+    check('input[name="timeMode"][value="clock"]', true);
+    element<HTMLInputElement>("#main-minutes").value = "1";
+    element<HTMLInputElement>("#main-seconds").value = "-1";
+    const dialog = element<HTMLDialogElement>("#settings-dialog");
+    expect(dialog.open).toBe(false);
+
+    element<HTMLButtonElement>("#start-game").click();
+    expect(start).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+    const error = element("#main-time-error");
+    expect(error.textContent).toBe("持ち時間は0以上の整数で入力してください。");
+    expect(element("#settings-status").textContent).toBe(error.textContent);
+    expect(document.activeElement).toBe(error);
   });
 });
 

@@ -1020,21 +1020,90 @@ it("preserves the open details and a custom rule choice during evaluation change
   expect(next.sent).toContainEqual({ seat: "white", line: "setoption name RuleSet value L1,L2,P0,P3,P4,R1,E1,E3" });
 });
 
+it("restores all three raw clock inputs and the open dialog across an evaluation reconnect", () => {
+  const previous = sessions[0]!;
+  declareResources(previous.controller, "white");
+  click('[data-quick-time="clock"]');
+  click("#open-settings");
+  fill("#main-minutes", "04");
+  fill("#main-seconds", "");
+  fill("#byoyomi-seconds", "15");
+
+  selectEngine("PST＋FM");
+  expect(previous.close).toHaveBeenCalledOnce();
+  expect(sessions).toHaveLength(2);
+  const next = sessions[1]!;
+  expect(next.evaluation).toBe("pst");
+  const clockValues = () => ["#main-minutes", "#main-seconds", "#byoyomi-seconds"]
+    .map((selector) => element<HTMLInputElement>(selector).value);
+  expect(clockValues()).toEqual(["04", "", "15"]);
+  expect(element<HTMLDialogElement>("#settings-dialog").open).toBe(true);
+
+  declareResources(next.controller, "white");
+  expect(next.controller.snapshot.phase).toBe("ready");
+  expect(element<HTMLDialogElement>("#settings-dialog").open).toBe(true);
+  click('input[name="timeMode"][value="clock"]');
+  expect(clockValues()).toEqual(["04", "", "15"]);
+});
+
+function selectedQuickTimes() {
+  return [...document.querySelectorAll<HTMLButtonElement>('[data-quick-time][aria-pressed="true"]')]
+    .map((button) => button.dataset.quickTime);
+}
+
+it.each([
+  { source: "manual input", value: "725", pressed: [] },
+  { source: "a quick-time button", value: "500", pressed: ["500"] },
+])("preserves fixed thinking time set by $source before the Worker is ready", ({ source, value, pressed }) => {
+  const { controller } = sessions[0]!;
+  const movetime = element<HTMLInputElement>("#white-movetime");
+  const summary = element("#settings-summary");
+  expect(summary.textContent).toBe("規則未選択 · 1000ms");
+  if (source === "manual input") {
+    click("#open-settings");
+    fill("#white-movetime", value);
+    click("#close-settings");
+  } else {
+    click(`[data-quick-time="${value}"]`);
+  }
+  expect(movetime.value).toBe(value);
+  expect(summary.textContent).toBe(`規則未選択 · ${value}ms`);
+  expect(selectedQuickTimes()).toEqual(pressed);
+
+  declareResources(controller, "white");
+  expect(controller.snapshot.phase).toBe("ready");
+  expect(movetime.value).toBe(value);
+  expect(summary.textContent).toBe(`${value}ms · ${RULES} · 初期局面`);
+  expect(selectedQuickTimes()).toEqual(pressed);
+});
+
+it("keeps clock mode selected when the Worker becomes ready", () => {
+  const { controller } = sessions[0]!;
+  click('[data-quick-time="clock"]');
+  click("#open-settings");
+  fill("#main-minutes", "2");
+  click("#close-settings");
+
+  declareResources(controller, "white");
+  expect(controller.snapshot.phase).toBe("ready");
+  expect(element<HTMLInputElement>('input[name="timeMode"][value="clock"]').checked).toBe(true);
+  expect(selectedQuickTimes()).toEqual(["clock"]);
+  expect(element("#settings-summary").textContent).toBe(`持ち時間制 120秒 / 秒読み 10秒 · ${RULES} · 初期局面`);
+});
+
 it("synchronizes quick thinking times and reports the actual custom time on the summary", () => {
   declareResources(sessions[0]!.controller, "white");
-  const selectedTime = () => [...document.querySelectorAll<HTMLButtonElement>('[data-quick-time][aria-pressed="true"]')]
-    .map((button) => button.dataset.quickTime);
-  expect(selectedTime()).toEqual(["1000"]);
+  expect(selectedQuickTimes()).toEqual(["1000"]);
   const dialog = element<HTMLDialogElement>("#settings-dialog");
   for (const time of [500, 1000, 3000]) {
     click(`[data-quick-time="${time}"]`);
-    expect(selectedTime()).toEqual([String(time)]);
+    expect(selectedQuickTimes()).toEqual([String(time)]);
     expect(element("#settings-summary").textContent).toContain(`${time}ms`);
     expect(element<HTMLInputElement>("#white-movetime").valueAsNumber).toBe(time);
     expect(dialog.open).toBe(false);
   }
   click('[data-quick-time="clock"]');
-  expect(selectedTime()).toEqual(["clock"]);
+  expect(selectedQuickTimes()).toEqual(["clock"]);
   expect(dialog.open).toBe(false);
   expect(element("#settings-summary").textContent).toContain("持ち時間制 300秒 / 秒読み 10秒");
   click("#open-settings");
@@ -1049,7 +1118,7 @@ it("synchronizes quick thinking times and reports the actual custom time on the 
   element<HTMLInputElement>('input[name="timeMode"][value="movetime"]').click();
   fill("#white-movetime", "25");
   click("#close-settings");
-  expect(selectedTime()).toEqual([]);
+  expect(selectedQuickTimes()).toEqual([]);
   expect(element("#settings-summary").textContent).toContain("25ms");
 });
 
@@ -1127,6 +1196,28 @@ it("shows three tabs and resizes the graph when Moves & Analysis becomes visible
   expect(kifu.hidden).toBe(false);
   expect(resizeGraph).toHaveBeenCalledTimes(2);
   resizeGraph.mockReset();
+});
+
+it("scrolls to a move confirmed while Moves & Analysis is hidden when the tab opens", () => {
+  const kifu = element<HTMLElement>("#kifu-slot");
+  const list = element<HTMLDivElement>("#kifu-list");
+  Object.defineProperty(list, "clientHeight", { get: () => kifu.hidden ? 0 : 100 });
+  click("#tab-log");
+  click("#tab-settings");
+  const controller = startHumanGame();
+  controller.receive("white", state("b"));
+  controller.receive("white", "moves 6i6h");
+  controller.submitHumanMove("6i6h");
+  controller.receive("white", state("w"));
+  expect(kifu.hidden).toBe(true);
+  expect(list.scrollTop).toBe(0);
+
+  const move = element<HTMLButtonElement>("#kifu-list button");
+  vi.spyOn(move, "getBoundingClientRect").mockImplementation(() =>
+    new DOMRect(0, 110 - list.scrollTop, 80, 20));
+  click("#tab-kifu");
+  expect(kifu.hidden).toBe(false);
+  expect(move.getBoundingClientRect().bottom).toBeLessThanOrEqual(list.clientHeight);
 });
 
 it("returns to game controls and focuses detailed settings when leaving the position editor from another tab", () => {

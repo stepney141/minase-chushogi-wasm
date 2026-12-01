@@ -16,7 +16,7 @@
     "e2e:play": "node scripts/e2e-play.mjs"
   },
   "dependencies": {
-    "@stepney141/minase-chushogi-ui": "github:stepney141/minase-chushogi-ui#ea52c3798102bc37d7eace3b558e0984d760d38f",
+    "@stepney141/minase-chushogi-ui": "github:stepney141/minase-chushogi-ui#e51b546080325eb4b5cf36d700887a5d468bbc22",
     "chart.js": "4.5.1",
     "shogiground": "0.10.3"
   },

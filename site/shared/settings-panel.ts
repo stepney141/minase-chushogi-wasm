@@ -3,8 +3,8 @@ import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { createRuleSettings, ruleSettingsTemplate } from "@stepney141/minase-chushogi-ui/rule-settings-view";
 import { SEATS, type Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { formatStartPosition, isInitialStartPosition, type StartPosition } from "@stepney141/minase-chushogi-ui/start-position";
-import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
-import { DEFAULT_MOVETIME_MS, effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
+import { createTimeSettings, quickTimeTemplate, timeSettingsTemplate, type ClockDraft } from "@stepney141/minase-chushogi-ui/time-settings";
+import { effectiveSeatLimits, LIMITED_SPIN_OPTIONS, validateGameSettings } from "./state";
 import type { EngineAssignment } from "./engines";
 import type { SeatInputs } from "./state";
 import type { GameSnapshot } from "./game";
@@ -24,7 +24,7 @@ export interface SettingsPanelMode {
 
 export interface SettingsDraft {
   readonly rules: string | undefined;
-  readonly clock: readonly [minutes: string, seconds: string, byoyomi: string];
+  readonly clock: ClockDraft;
   readonly open: boolean;
 }
 
@@ -47,13 +47,6 @@ export interface SettingsPanel {
   setStatus(value: string, error: boolean): void;
 }
 
-const QUICK_TIMES = [
-  { value: 500, label: { ja: "0.5秒", en: "0.5 s" } },
-  { value: 1000, label: { ja: "1秒", en: "1 s" } },
-  { value: 3000, label: { ja: "3秒", en: "3 s" } },
-  { value: "clock", label: { ja: "持ち時間制", en: "Clock" } },
-] as const;
-
 function engineSeatFor(mode: SettingsPanelMode): Seat {
   return mode.humanSeat === "black" ? "white" : "black";
 }
@@ -70,12 +63,7 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
             ${SEATS.map((seat) => `<label><input type="radio" name="human-seat" value="${seat}"${seat === mode.humanSeat ? " checked" : ""}><span>${seatName(seat)}</span></label>`).join("")}
           </div>
         </fieldset>
-        <div class="quick-settings">
-          <span id="quick-time-label">${tr({ ja: "AI思考時間", en: "AI thinking time" })}</span>
-          <div class="segment-control" role="group" aria-labelledby="quick-time-label">
-            ${QUICK_TIMES.map(({ value, label }) => `<button type="button" data-quick-time="${value}" aria-pressed="false">${tr(label)}</button>`).join("")}
-          </div>
-        </div>
+        ${quickTimeTemplate(tr({ ja: "AI思考時間", en: "AI thinking time" }))}
         <div class="settings-overview">
           <p id="settings-summary"></p>
           <button id="open-settings" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">${tr({ ja: "詳細設定…", en: "Detailed settings…" })}</button>
@@ -91,31 +79,7 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
           <h2 id="settings-dialog-heading">${tr({ ja: "詳細設定", en: "Detailed settings" })}</h2>
           <button id="close-settings" class="secondary-button" type="button" autofocus>${tr({ ja: "閉じる", en: "Close" })}</button>
         </div>
-        <fieldset class="field time-settings">
-          <legend>${tr({ ja: "時間方式", en: "Time control" })}</legend>
-          <div class="segment-control input-segments">
-            <label><input type="radio" name="timeMode" value="movetime" checked><span>${tr({ ja: "固定思考時間", en: "Fixed time per move" })}</span></label>
-            <label><input type="radio" name="timeMode" value="clock"><span>${tr({ ja: "持ち時間制", en: "Clock" })}</span></label>
-          </div>
-          ${movetimeFieldTemplate(seat)}
-          <div id="clock-fields" hidden>
-            <label class="field">
-              <span>${tr({ ja: "持ち時間", en: "Main time" })} <b>${tr({ ja: "分", en: "minutes" })}</b></span>
-              <input id="main-minutes" name="mainMinutes" type="number" min="0" step="1" inputmode="numeric" value="5" required>
-              <small id="main-time-error" class="field-error"></small>
-            </label>
-            <label class="field">
-              <span>${tr({ ja: "持ち時間", en: "Main time" })} <b>${tr({ ja: "秒", en: "seconds" })}</b></span>
-              <input id="main-seconds" name="mainSeconds" type="number" min="0" step="1" inputmode="numeric" value="0" required>
-              <small class="field-error"></small>
-            </label>
-            <label class="field">
-              <span>${tr({ ja: "秒読み", en: "Byoyomi" })} <b>${tr({ ja: "秒", en: "seconds" })}</b></span>
-              <input id="byoyomi-seconds" name="byoyomiSeconds" type="number" min="0" step="1" inputmode="numeric" value="10" required>
-              <small id="byoyomi-error" class="field-error"></small>
-            </label>
-          </div>
-        </fieldset>
+        ${timeSettingsTemplate([seat], () => tr({ ja: "思考時間", en: "Time per move" }))}
         <fieldset>
           <legend>${tr({ ja: "対局規則", en: "Game rules" })}</legend>
           ${ruleSettingsTemplate()}
@@ -145,15 +109,6 @@ export function settingsFieldsTemplate(mode: SettingsPanelMode): string {
   `;
 }
 
-function movetimeFieldTemplate(seat: Seat): string {
-  return `
-        <label class="field movetime-field">
-          <span>${tr({ ja: "思考時間", en: "Time per move" })} <b>ms</b></span>
-          <input id="${seat}-movetime" name="${seat}Movetime" type="number" min="1" step="1" inputmode="numeric" value="1000" required>
-          <small id="${seat}-movetime-error" class="field-error"></small>
-        </label>`;
-}
-
 export function createSettingsPanel(
   root: ParentNode,
   mode: SettingsPanelMode,
@@ -177,15 +132,6 @@ export function createSettingsPanel(
   const openButton = queryElement<HTMLButtonElement>("#open-settings", form);
   const closeButton = queryElement<HTMLButtonElement>("#close-settings", dialog);
   const summary = queryElement<HTMLElement>("#settings-summary", form);
-  const timeModeInputs = [...dialog.querySelectorAll<HTMLInputElement>('input[name="timeMode"]')];
-  const quickTimeButtons = QUICK_TIMES.map(({ value }) =>
-    queryElement<HTMLButtonElement>(`[data-quick-time="${value}"]`, form));
-  const movetime = queryElement<HTMLInputElement>(`#${seat}-movetime`, dialog);
-  const clock = [
-    queryElement<HTMLInputElement>("#main-minutes", dialog),
-    queryElement<HTMLInputElement>("#main-seconds", dialog),
-    queryElement<HTMLInputElement>("#byoyomi-seconds", dialog),
-  ] as const;
   const status = queryElement<HTMLElement>("#settings-status", root);
   const startButton = queryElement<HTMLButtonElement>("#start-game", root);
   const resignButton = queryElement<HTMLButtonElement>("#resign-game", form);
@@ -197,11 +143,11 @@ export function createSettingsPanel(
   let editingPosition = false;
   let initialRuleValue: string | undefined;
   let positionLabel = "";
-  let movetimeEdited = false;
   let ruleChanged: (() => void) | undefined;
+  const timeSettings = createTimeSettings(root, engineSeats, { onChange: () => renderSummary() });
   const rules = createRuleSettings(root, () => {
     updateStartButton();
-    renderSummary(readTimeControl(dialog, engineSeats));
+    renderSummary();
     ruleChanged?.();
   });
 
@@ -219,60 +165,22 @@ export function createSettingsPanel(
   dialog.addEventListener("close", () => {
     if (!dialog.open && !editingPosition) openButton.focus({ preventScroll: true });
   });
-  for (const radio of timeModeInputs) radio.addEventListener("change", renderTime);
-  movetime.addEventListener("input", () => {
-    movetimeEdited = true;
-    renderTime();
-  });
-  for (const input of clock) input.addEventListener("input", renderTime);
-  for (const [index, button] of quickTimeButtons.entries()) {
-    const { value } = QUICK_TIMES[index];
-    button.addEventListener("click", () => {
-      const mode = value === "clock" ? "clock" : "movetime";
-      queryElement<HTMLInputElement>(`input[name="timeMode"][value="${mode}"]`, dialog).checked = true;
-      if (value !== "clock") {
-        movetime.valueAsNumber = value;
-        movetimeEdited = true;
-      }
-      renderTime();
-    });
-  }
-
   if (draft !== undefined) {
-    for (const [index, input] of clock.entries()) input.value = draft.clock[index];
+    timeSettings.restoreClockDraft(draft.clock);
     if (draft.rules !== undefined) initializeRules(draft.rules);
     if (draft.open) openSettings();
   }
-  renderTime();
+  renderSummary();
 
-  function renderSummary(time: TimeControl): void {
+  function renderSummary(): void {
     const ruleSet = rules.read();
-    const timeLabel = time.kind === "movetime"
-      ? Number.isFinite(time.movetimeMs[seat])
-        ? `${time.movetimeMs[seat]}ms`
-        : tr({ ja: "思考時間未入力", en: "Thinking time not entered" })
-      : Number.isFinite(time.mainTimeMs) && Number.isFinite(time.byoyomiMs)
-        ? tr({
-          ja: `持ち時間制 ${time.mainTimeMs / 1000}秒 / 秒読み ${time.byoyomiMs / 1000}秒`,
-          en: `Clock ${time.mainTimeMs / 1000}s / byoyomi ${time.byoyomiMs / 1000}s`,
-        })
-        : tr({ ja: "持ち時間制（時間未入力）", en: "Clock (time not entered)" });
+    const timeLabel = timeSettings.formatSummary();
     const value = ruleSet === ""
       ? `${tr({ ja: "規則未選択", en: "No rules selected" })} · ${timeLabel}`
       : [timeLabel, ruleSet, positionLabel].filter(Boolean).join(" · ");
     summary.textContent = value;
     summary.title = value;
     summary.classList.toggle("error", ruleSet === "");
-  }
-
-  function renderTime(): void {
-    updateTimeFields(dialog);
-    const timeControl = readTimeControl(dialog, engineSeats);
-    const value = timeControl.kind === "clock" ? "clock" : timeControl.movetimeMs[seat];
-    for (const [index, button] of quickTimeButtons.entries()) {
-      button.setAttribute("aria-pressed", String(QUICK_TIMES[index].value === value));
-    }
-    renderSummary(timeControl);
   }
 
   function updateStartButton(): void {
@@ -284,12 +192,13 @@ export function createSettingsPanel(
     const locked = inGame || editingPosition;
     editPositionButton.disabled = locked;
     resignButton.disabled = phase !== "playing" || editingPosition;
-    for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-      '#settings-form input, #settings-dialog :is(input, select):not(#rule-options input)',
+    timeSettings.setLocked(locked);
+    select.disabled = locked;
+    for (const input of root.querySelectorAll<HTMLInputElement>(
+      `input[name="human-seat"], #${seat}-seat-fields input`,
     )) {
       input.disabled = locked;
     }
-    for (const button of quickTimeButtons) button.disabled = locked;
     rules.render(locked, false);
     updateStartButton();
   }
@@ -304,7 +213,7 @@ export function createSettingsPanel(
       const ruleSet = rules.read();
       return {
         rules: ruleSet === "" ? initialRuleValue : ruleSet,
-        clock: [clock[0].value, clock[1].value, clock[2].value],
+        clock: timeSettings.readClockDraft(),
         open: dialog.open,
       };
     },
@@ -343,18 +252,41 @@ export function createSettingsPanel(
       return drafts;
     },
     bindSettingsForm(getStartPosition, start): void {
-      bindSettingsForm(
-        form,
-        root,
-        engineSeats,
-        () => limits,
-        () => rules.read(),
-        getStartPosition,
-        () => editingPosition || !canStart,
-        start,
-        status,
-        openSettings,
-      );
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (editingPosition || !canStart) return;
+        const seats: Record<Seat, SeatSettings> = {
+          black: { kind: "human" },
+          white: { kind: "human" },
+        };
+        for (const seat of engineSeats) {
+          seats[seat] = readSeatSettings(seat, root);
+        }
+        const nextSettings: GameSettings = {
+          ruleSet: rules.read(),
+          startPosition: getStartPosition(),
+          seats,
+          timeControl: timeSettings.read(),
+        };
+
+        clearSettingsErrors(root);
+        const errors = validateGameSettings(nextSettings, limits);
+        const first = errors[0];
+        if (first !== undefined) {
+          for (const error of errors) {
+            const field = settingsErrorElement(error.field, root);
+            if (error.field !== "ruleSet" || field.textContent === "") field.textContent = error.message;
+          }
+          const firstField = settingsErrorElement(first.field, root);
+          status.textContent = firstField.textContent;
+          status.classList.toggle("error", true);
+          openSettings();
+          firstField.tabIndex = -1;
+          firstField.focus();
+          return;
+        }
+        start(nextSettings);
+      });
     },
     bindStartPositionEditor(edit): void {
       editPositionButton.addEventListener("click", () => {
@@ -368,7 +300,7 @@ export function createSettingsPanel(
         ? tr({ ja: "初期局面", en: "Initial position" })
         : tr({ ja: "指定局面", en: "Custom position" });
       positionSummary.textContent = initial ? positionLabel : formatStartPosition(position);
-      renderSummary(readTimeControl(dialog, engineSeats));
+      renderSummary();
       settingsErrorElement("startPosition", root).textContent = "";
     },
     setEditingPosition(editing): void {
@@ -391,8 +323,7 @@ export function createSettingsPanel(
     },
     initializeDeclaredSettings(settings): void {
       if (draft?.rules === undefined) initializeRules(settings.ruleSet);
-      if (!movetimeEdited) initializeDeclaredSettings(root, settings, engineSeats);
-      renderTime();
+      timeSettings.initialize(settings.timeControl, true);
     },
     render(settings, snapshot): void {
       limits = Object.fromEntries(engineSeats.map((seat) => [
@@ -414,55 +345,6 @@ export function createSettingsPanel(
   };
 }
 
-function bindSettingsForm(
-  form: HTMLFormElement,
-  root: ParentNode,
-  engineSeats: readonly Seat[],
-  getLimits: () => Readonly<Partial<Record<Seat, SeatSpinValues>>>,
-  readRuleSet: () => string,
-  getStartPosition: () => StartPosition,
-  cannotSubmit: () => boolean,
-  start: (settings: GameSettings) => void,
-  status: HTMLElement,
-  openSettings: () => void,
-): void {
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (cannotSubmit()) return;
-    const seats: Record<Seat, SeatSettings> = {
-      black: { kind: "human" },
-      white: { kind: "human" },
-    };
-    for (const seat of engineSeats) {
-      seats[seat] = readSeatSettings(seat, root);
-    }
-    const nextSettings: GameSettings = {
-      ruleSet: readRuleSet(),
-      startPosition: getStartPosition(),
-      seats,
-      timeControl: readTimeControl(root, engineSeats),
-    };
-
-    clearSettingsErrors(root);
-    const errors = validateGameSettings(nextSettings, getLimits());
-    const first = errors[0];
-    if (first !== undefined) {
-      for (const error of errors) {
-        const field = settingsErrorElement(error.field, root);
-        if (error.field !== "ruleSet" || field.textContent === "") field.textContent = error.message;
-      }
-      const firstField = settingsErrorElement(first.field, root);
-      status.textContent = firstField.textContent;
-      status.classList.toggle("error", true);
-      openSettings();
-      firstField.tabIndex = -1;
-      firstField.focus();
-      return;
-    }
-    start(nextSettings);
-  });
-}
-
 export function readSeatSettings(
   seat: Seat,
   root: ParentNode,
@@ -475,47 +357,6 @@ export function readSeatSettings(
   const ponder = root.querySelector<HTMLInputElement>(`#${seat}-ponder`);
   if (ponder !== null) seatSettings.ponder = ponder.checked;
   return seatSettings;
-}
-
-export function readTimeControl(
-  root: ParentNode,
-  engineSeats: readonly Seat[],
-): TimeControl {
-  const mode = queryElement<HTMLInputElement>(
-    'input[name="timeMode"]:checked',
-    root,
-  ).value;
-  if (mode === "movetime") {
-    const movetimeMs: Record<Seat, number> = {
-      black: DEFAULT_MOVETIME_MS,
-      white: DEFAULT_MOVETIME_MS,
-    };
-    for (const seat of engineSeats) {
-      movetimeMs[seat] = queryElement<HTMLInputElement>(
-        `#${seat}-movetime`,
-        root,
-      ).valueAsNumber;
-    }
-    return { kind: "movetime", movetimeMs };
-  }
-  if (mode === "clock") {
-    const minutes = queryElement<HTMLInputElement>(
-      "#main-minutes",
-      root,
-    ).valueAsNumber;
-    const seconds = queryElement<HTMLInputElement>(
-      "#main-seconds",
-      root,
-    ).valueAsNumber;
-    return {
-      kind: "clock",
-      mainTimeMs: minutes * 60_000 + seconds * 1_000,
-      byoyomiMs:
-        queryElement<HTMLInputElement>("#byoyomi-seconds", root)
-          .valueAsNumber * 1_000,
-    };
-  }
-  throw new Error(tr({ ja: `時間方式が不正です: ${mode}`, en: `Invalid time control: ${mode}.` }));
 }
 
 export function clearSettingsErrors(root: ParentNode): void {
@@ -637,40 +478,4 @@ export function renderOptionalSettings(
       container.append(group);
     }
   }
-}
-
-export function initializeDeclaredSettings(
-  root: ParentNode,
-  settings: GameSettings,
-  engineSeats: readonly Seat[],
-): void {
-  if (settings.timeControl.kind !== "movetime") {
-    throw new Error(tr({
-      ja: "宣言設定の時間方式が固定思考時間ではありません。",
-      en: "The configured time control is not fixed time per move.",
-    }));
-  }
-  for (const seat of engineSeats) {
-    const seatSettings = settings.seats[seat];
-    if (seatSettings.kind !== "engine") {
-      throw new Error(tr({
-        ja: `${seat}のエンジン設定がありません。`,
-        en: `Missing engine settings for ${seatName(seat)}.`,
-      }));
-    }
-    queryElement<HTMLInputElement>(`#${seat}-movetime`, root).value = String(
-      settings.timeControl.movetimeMs[seat],
-    );
-  }
-}
-
-function updateTimeFields(root: ParentNode): void {
-  const clockMode = queryElement<HTMLInputElement>(
-    'input[name="timeMode"]:checked',
-    root,
-  ).value === "clock";
-  for (const field of root.querySelectorAll<HTMLElement>(".movetime-field")) {
-    field.hidden = clockMode;
-  }
-  queryElement<HTMLElement>("#clock-fields", root).hidden = !clockMode;
 }
