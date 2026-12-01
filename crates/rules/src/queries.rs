@@ -57,6 +57,7 @@ pub(super) fn destination_squares(board: &str, square: &str) -> Result<Vec<Strin
 pub(super) struct PositionResponse {
     pub(super) sfen: String,
     pub(super) boards: Vec<String>,
+    pub(super) canonical_moves: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -114,10 +115,12 @@ pub(super) fn position_preview<'a>(
         .filter(|&number| number <= 9_999)
         .ok_or(PositionPreviewError::MoveNumberOverflow)?;
     let mut boards = Vec::with_capacity(move_count as usize);
+    let mut canonical_moves = Vec::with_capacity(move_count as usize);
     if move_count == 0 {
         return Ok(PositionResponse {
             sfen: to_extended_sfen(&setup),
             boards,
+            canonical_moves,
         });
     }
 
@@ -128,12 +131,14 @@ pub(super) fn position_preview<'a>(
     for token in moves {
         let played = usi::parse(game.position(), token)
             .map_err(|error| PositionPreviewError::InvalidMove(token, error))?;
+        let before = game.position().clone();
         if let GameStatus::Finished(result) = game
             .play(played)
             .map_err(|error| PositionPreviewError::IllegalMove(token, error))?
         {
             return Err(PositionPreviewError::GameEnded(token, result));
         }
+        canonical_moves.push(usi::text_generated(&before, played));
         boards.push(to_sfen(game.position()));
     }
 
@@ -147,6 +152,7 @@ pub(super) fn position_preview<'a>(
     Ok(PositionResponse {
         sfen: to_extended_sfen(&setup),
         boards,
+        canonical_moves,
     })
 }
 

@@ -19,16 +19,24 @@ mod wasm {
     ) -> Result<PositionPreview, JsError> {
         let tokens = moves.iter().flat_map(|text| text.split_ascii_whitespace());
         let preview = queries::position_preview(base, tokens, rules)?;
-        Ok(preview_object(preview.sfen, preview.boards))
+        Ok(preview_object(
+            preview.sfen,
+            preview.boards,
+            preview.canonical_moves,
+        ))
     }
 
     #[wasm_bindgen(inline_js = "
-export function preview_object(sfen, boards) {
-    return { sfen, boards };
+export function preview_object(sfen, boards, canonicalMoves) {
+    return { sfen, boards, canonicalMoves };
 }
 ")]
     extern "C" {
-        fn preview_object(sfen: String, boards: Vec<String>) -> PositionPreview;
+        fn preview_object(
+            sfen: String,
+            boards: Vec<String>,
+            canonical_moves: Vec<String>,
+        ) -> PositionPreview;
     }
 
     #[wasm_bindgen]
@@ -42,6 +50,7 @@ export function preview_object(sfen, boards) {
 export interface PositionPreview {
     sfen: string;
     boards: string[];
+    canonicalMoves: string[];
 }
 "#;
 }

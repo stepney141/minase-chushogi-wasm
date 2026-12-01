@@ -14,6 +14,7 @@ function connect(evaluation: Evaluation, ponder = false) {
   const handlers = {
     changed: vi.fn<WorkerSessionHandlers["changed"]>(),
     searchInfo: vi.fn<WorkerSessionHandlers["searchInfo"]>(),
+    analysisChanged: vi.fn<NonNullable<WorkerSessionHandlers["analysisChanged"]>>(),
     connectionLogsChanged: vi.fn<WorkerSessionHandlers["connectionLogsChanged"]>(),
     connectionStateChanged: vi.fn<WorkerSessionHandlers["connectionStateChanged"]>(),
   };
@@ -108,7 +109,39 @@ it("closes and abandons even an already queued response when the session is repl
   close();
   handleQueuedResponse(new MessageEvent("message", { data: { type: "initialized", hashMaxMib: 32, linearMemoryBytes: 0 } }));
   expect(terminate).toHaveBeenCalledOnce();
-  expect(controller.snapshot.phase).toBe("idle");
-  expect(handlers.changed).not.toHaveBeenCalled();
+  expect(controller.snapshot).toMatchObject({ phase: "stopped", engineUsable: false });
+  expect(handlers.changed).toHaveBeenCalledOnce();
   expect(worker.requests).toEqual([{ type: "initialize", evaluation: "nnue" }]);
+});
+
+it("forwards live analysis updates and reports a Worker failure separately from the finished game", () => {
+  const { controller, worker, settings, handlers } = connect("pst");
+  worker.flush();
+  controller.startGame(settings, INITIAL_BOARD);
+  worker.flush();
+  controller.resign();
+  worker.flush();
+  const { outcome, terminationReason } = controller.snapshot;
+  controller.startAnalysis({
+    ruleSet: RULES,
+    multiPv: 3,
+    target: {
+      ply: 0, baseSfen: INITIAL_START_POSITION.baseSfen, moves: [], expectedBoard: INITIAL_BOARD, sideToMove: "black",
+    },
+  });
+  worker.deliver({ type: "line", line: "readyok" });
+  worker.deliver({ type: "line", line: `state rules ${RULES} board ${INITIAL_BOARD} status ongoing` });
+  expect(worker.requests.at(-1)).toEqual({ type: "line", line: "go infinite" });
+  worker.deliver({ type: "line", line: "info depth 3 score cp 17 pv 6i6h" });
+  expect(handlers.analysisChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+    run: { kind: "running", search: { inProgress: expect.objectContaining({ depth: 3, score: "cp 17" }) } },
+  }));
+
+  worker.deliver({ type: "error", message: "Worker failed\n    at poll" });
+  expect(worker.terminated).toBe(true);
+  expect(controller.snapshot).toMatchObject({ phase: "finished", engineUsable: false, outcome, terminationReason });
+  expect(handlers.connectionStateChanged).toHaveBeenLastCalledWith("Worker failed", true);
+  expect(handlers.analysisChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+    run: { kind: "error", message: "Worker failed\n    at poll" },
+  }));
 });

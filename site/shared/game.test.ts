@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GameController } from "./game";
+import type { AnalysisRequest, AnalysisSnapshot } from "./game";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 import { INITIAL_START_POSITION } from "@stepney141/minase-chushogi-ui/start-position";
 import type { TimeControl } from "@stepney141/minase-chushogi-ui/usi-commands";
@@ -28,16 +29,19 @@ function state(side: "b" | "w", board = BOARD, status = "ongoing"): string {
 }
 
 function createGame(seat: Seat = "white") {
-  const observer = { send: vi.fn(), changed: vi.fn(), searchInfo: vi.fn(), diagnostic: vi.fn() };
+  const observer = {
+    send: vi.fn(), changed: vi.fn(), searchInfo: vi.fn(), diagnostic: vi.fn(),
+    analysisChanged: vi.fn<(snapshot: AnalysisSnapshot) => void>(),
+  };
   const game = new GameController(observer, seat, Date.now);
   const receive = (line: string) => game.receive(seat, line);
   const commands = () => observer.send.mock.calls.map(([, line]) => line);
 
-  function handshake(): void {
+  function handshake(multiPvMax = 35856): void {
     game.engineStarted(seat, 32, 1, RULES);
     receive("id name Fixed Minase");
     receive("option name USI_Hash type spin default 16 min 1 max 32");
-    receive("option name MultiPV type spin default 1 min 1 max 35856");
+    receive(`option name MultiPV type spin default 1 min 1 max ${multiPvMax}`);
     receive("usiok");
   }
 
@@ -103,6 +107,278 @@ describe("single USI engine setup", () => {
     receive("moves 6i6h 7i7h");
     expect(game.snapshot).toMatchObject({ activeSeat: "black", turnActivity: "awaiting-human-move", legalMoves: ["6i6h", "7i7h"] });
     expect(observer.send.mock.calls.every(([seat]) => seat === "white")).toBe(true);
+  });
+});
+
+const ANALYSIS_START: AnalysisRequest = {
+  ruleSet: "jcsa",
+  usiHash: 16,
+  multiPv: 3,
+  target: {
+    ply: 0, baseSfen: INITIAL_START_POSITION.baseSfen, moves: [], expectedBoard: `${BOARD} b`,
+    sideToMove: "black", playedMove: "6i6h", canonicalPlayedMove: "6i6h",
+  },
+};
+const ANALYSIS_AFTER_MOVE: AnalysisRequest = {
+  ...ANALYSIS_START,
+  target: {
+    ply: 1, baseSfen: INITIAL_START_POSITION.baseSfen, moves: ["6i6h"], expectedBoard: `${AFTER_HUMAN} w`,
+    sideToMove: "white",
+  },
+};
+
+const BARRIERS = ["gameover", "configuration", "state", "search", "stopping"] as const;
+
+function analysisAt(stage: (typeof BARRIERS)[number]) {
+  const setup = createGame();
+  const { game, receive, handshake, start } = setup;
+  handshake();
+  if (stage === "gameover") {
+    start();
+    game.resign();
+  }
+  game.startAnalysis(ANALYSIS_START);
+  if (stage === "state" || stage === "search" || stage === "stopping") receive("readyok");
+  if (stage === "search" || stage === "stopping") receive(state("b"));
+  if (stage === "stopping") game.startAnalysis(ANALYSIS_AFTER_MOVE);
+  return setup;
+}
+
+describe("position analysis", () => {
+  it.each(BARRIERS)("coalesces rapid navigation while waiting on %s", (stage) => {
+    const { game, observer, receive, commands } = analysisAt(stage);
+    observer.send.mockClear();
+    game.startAnalysis(ANALYSIS_START);
+    game.startAnalysis(ANALYSIS_AFTER_MOVE);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: true, target: ANALYSIS_AFTER_MOVE.target, run: { kind: "preparing" },
+    });
+    const stoppingNow = stage === "state" || stage === "search";
+    expect(commands()).toEqual(stoppingNow ? ["gameover", "isready"] : []);
+    if (stage !== "configuration") {
+      receive(state("b"));
+      receive("info string error: stale error");
+      receive("bestmove 6i6h");
+    }
+    receive("readyok");
+    if (stage === "gameover") {
+      expect(commands()).toContain(`setoption name RuleSet value ${RULES}`);
+      receive("readyok");
+    }
+    expect(commands().filter((line) => line.startsWith("position"))).toEqual(["position startpos moves 6i6h"]);
+    receive(state("w", AFTER_HUMAN));
+    expect(commands().filter((line) => line === "go infinite")).toHaveLength(1);
+  });
+
+  it.each(BARRIERS)("gives a rematch priority over analysis waiting on %s", (stage) => {
+    const { game, observer, receive, commands } = analysisAt(stage);
+    observer.send.mockClear();
+    game.startGame(settings("white"), `${BOARD} b`);
+    expect(game.snapshot.phase).toBe("starting");
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({ active: false, run: { kind: "idle" } });
+    expect(commands()).toEqual(stage === "state" || stage === "search" ? ["gameover", "isready"] : []);
+
+    receive("info string error: stale error before the barrier");
+    receive(state("b"));
+    receive("readyok");
+    expect(commands().at(-1)).toBe("isready");
+    expect(commands()).not.toContain("usinewgame");
+    receive("readyok");
+    receive(state("b"));
+    receive(state("b"));
+    receive("moves 6i6h");
+    expect(commands().filter((line) => line === "usinewgame")).toHaveLength(1);
+    expect(commands()).not.toContain("go infinite");
+    expect(game.snapshot).toMatchObject({ phase: "playing", turnActivity: "awaiting-human-move" });
+  });
+
+  it.each([
+    { ruleSet: "" }, { usiHash: 33 }, { usiHash: Number.NaN }, { multiPv: 0 }, { multiPv: 33 },
+  ])("reports an invalid analysis request without sending USI commands (%o)", (invalid) => {
+    const { game, observer, commands, handshake } = createGame();
+    expect(game.snapshot.engineUsable).toBe(true);
+    game.startAnalysis(ANALYSIS_START);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: false, run: { kind: "error", message: expect.any(String) },
+    });
+    expect(commands()).toEqual([]);
+    handshake();
+    observer.send.mockClear();
+    game.startAnalysis({ ...ANALYSIS_START, ...invalid });
+    expect(commands()).toEqual([]);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: true, target: ANALYSIS_START.target, run: { kind: "error", message: expect.any(String) },
+    });
+  });
+
+  it("waits for the failed configuration to drain, then configures the latest request", () => {
+    const { game, commands, receive, observer } = analysisAt("configuration");
+    observer.send.mockClear();
+    const error = "info string error: could not apply settings";
+    receive(error);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: true, target: ANALYSIS_START.target, run: { kind: "error", message: error },
+    });
+    const latest = { ...ANALYSIS_AFTER_MOVE, multiPv: 5 };
+    game.startAnalysis(latest);
+    expect(commands()).toEqual([]);
+    receive("readyok");
+    expect(commands()).toEqual([
+      `setoption name RuleSet value ${RULES}`, "setoption name USI_Hash value 16",
+      "setoption name MultiPV value 5", "isready",
+    ]);
+    receive("readyok");
+    expect(commands().slice(-2)).toEqual(["position startpos moves 6i6h", "state"]);
+  });
+
+  it("caps analysis MultiPV at the engine's declared maximum when it is below 32", () => {
+    const { game, observer, commands, handshake } = createGame();
+    handshake(2);
+    observer.send.mockClear();
+    game.startAnalysis(ANALYSIS_START);
+    expect(commands()).toEqual([]);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+      run: { kind: "error", message: expect.stringContaining("MultiPV") },
+    }));
+    game.startAnalysis({ ...ANALYSIS_START, multiPv: 2 });
+    expect(commands().slice(-2)).toEqual(["setoption name MultiPV value 2", "isready"]);
+  });
+
+  it("does not query a position after a failed configuration even when readyok arrives", () => {
+    const { commands, receive, observer, game } = analysisAt("configuration");
+    observer.send.mockClear();
+    receive("info string network_sha256 example");
+    receive("info string error: rejected configuration");
+    receive("readyok");
+    expect(commands()).toEqual([]);
+    expect(game.snapshot).toMatchObject({ phase: "ready", engineUsable: true });
+  });
+
+  it("applies a changed configuration before querying the latest position", () => {
+    const { game, commands, receive, observer } = analysisAt("configuration");
+    observer.send.mockClear();
+    game.startAnalysis({ ...ANALYSIS_AFTER_MOVE, usiHash: 24, multiPv: 12 });
+    expect(commands()).toEqual([]);
+    receive("readyok");
+    expect(commands()).toEqual([
+      `setoption name RuleSet value ${RULES}`, "setoption name USI_Hash value 24",
+      "setoption name MultiPV value 12", "isready",
+    ]);
+    receive("readyok");
+    expect(commands().slice(-2)).toEqual(["position startpos moves 6i6h", "state"]);
+  });
+
+  it.each([
+    state("b").replace(RULES, "L0,P1,R1,E0"), state("w"), state("b", AFTER_HUMAN),
+    "info string error: state rejected",
+  ])("rejects an invalid analysis state without starting search (%s)", (line) => {
+    const { commands, receive, observer, game } = analysisAt("state");
+    observer.send.mockClear();
+    receive(line);
+    expect(commands()).toEqual(["gameover", "isready"]);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: true, target: ANALYSIS_START.target, run: { kind: "error", message: expect.any(String) },
+    });
+    expect(game.snapshot).toMatchObject({ phase: "ready", engineUsable: true });
+  });
+
+  it("reuses a terminal reply and resumes analysis one move earlier", () => {
+    const { game, commands, receive, observer, handshake } = createGame();
+    handshake();
+    game.startAnalysis(ANALYSIS_AFTER_MOVE);
+    receive("readyok");
+    receive(state("w", AFTER_HUMAN, "draw repetition"));
+    expect(commands()).not.toContain("go infinite");
+    expect(commands().slice(-2)).toEqual(["gameover", "isready"]);
+    const terminal = { active: true, target: ANALYSIS_AFTER_MOVE.target, run: { kind: "terminal", reason: "repetition" } };
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith(terminal);
+    observer.send.mockClear();
+    game.startAnalysis(ANALYSIS_AFTER_MOVE);
+    receive("readyok");
+    game.startAnalysis(ANALYSIS_AFTER_MOVE);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith(terminal);
+    expect(commands()).toEqual([]);
+    game.startAnalysis(ANALYSIS_START);
+    receive(state("b"));
+    expect(commands()).toEqual(["position startpos", "state", "go infinite"]);
+  });
+
+  it("discards an obsolete state reply after analysis is turned off", () => {
+    const { game, commands, receive, observer } = analysisAt("state");
+    observer.send.mockClear();
+    game.stopAnalysis();
+    receive(state("b"));
+    receive("readyok");
+    expect(commands()).toEqual(["gameover", "isready"]);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({ active: false, run: { kind: "idle" } });
+  });
+
+  it("drains an engine-reported analysis error and allows a new analysis", () => {
+    const { game, commands, receive, observer } = analysisAt("search");
+    observer.send.mockClear();
+    const message = "info string error: search failed";
+    receive(message);
+    expect(commands()).toEqual(["gameover", "isready"]);
+    expect(game.snapshot).toMatchObject({ phase: "ready", engineUsable: true });
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+      run: { kind: "error", message },
+    }));
+    game.startAnalysis(ANALYSIS_AFTER_MOVE);
+    receive("readyok");
+    receive(state("w", AFTER_HUMAN));
+    expect(commands().at(-1)).toBe("go infinite");
+  });
+
+  it("marks the engine unusable on a malformed search reply", () => {
+    const { game, receive, observer } = analysisAt("search");
+    receive("info depth invalid");
+    expect(game.snapshot).toMatchObject({ phase: "stopped", engineUsable: false });
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+      run: { kind: "error", message: expect.any(String) },
+    }));
+  });
+
+  it("ends active analysis on engine failure after a game and preserves its result", () => {
+    const { game, receive, commands, observer } = analysisAt("gameover");
+    const { outcome, terminationReason } = game.snapshot;
+    receive("readyok");
+    receive("readyok");
+    receive(state("b"));
+    expect(commands().at(-1)).toBe("go infinite");
+    observer.send.mockClear();
+    game.engineFailed("worker error");
+    expect(game.snapshot).toMatchObject({ phase: "finished", engineUsable: false, outcome, terminationReason });
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: false, target: ANALYSIS_START.target, run: { kind: "error", message: "worker error" },
+    });
+    game.startAnalysis(ANALYSIS_START);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: false, run: { kind: "error", message: expect.any(String) },
+    });
+    expect(() => game.startGame(settings("white"), `${BOARD} b`)).toThrow();
+    expect(commands()).toEqual([]);
+  });
+
+  it("stops and drains an active search when replacement analysis settings are invalid", () => {
+    const { game, commands, receive, observer } = analysisAt("search");
+    observer.send.mockClear();
+    game.startAnalysis({ ...ANALYSIS_START, usiHash: 64 });
+    expect(commands()).toEqual(["gameover", "isready"]);
+    expect(observer.analysisChanged).toHaveBeenLastCalledWith({
+      active: true, target: ANALYSIS_START.target, run: { kind: "error", message: expect.stringContaining("USI_Hash") },
+    });
+    receive("readyok");
+    expect(commands()).toEqual(["gameover", "isready"]);
+  });
+
+  it("keeps an ongoing search running when asked to analyze the same position and settings", () => {
+    const { game, commands, receive, observer } = analysisAt("search");
+    receive("info depth 4 score cp 35 pv 6i6h");
+    observer.send.mockClear();
+    observer.analysisChanged.mockClear();
+    game.startAnalysis(ANALYSIS_START);
+    expect(commands()).toEqual([]);
+    expect(observer.analysisChanged).not.toHaveBeenCalled();
   });
 });
 

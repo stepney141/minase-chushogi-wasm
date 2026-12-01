@@ -1,7 +1,7 @@
 import config from "../../engine-config.json";
 import type { EngineRequest, EngineResponse, Evaluation } from "../../crates/engine/web/protocol";
 import { GameController } from "./game";
-import type { GameSnapshot } from "./game";
+import type { AnalysisSnapshot, GameSnapshot } from "./game";
 import { appendConnectionLog, createConnectionLogs, type ConnectionLogEntry, type ConnectionLogs } from "@stepney141/minase-chushogi-ui/connection-logs";
 import { tr } from "@stepney141/minase-chushogi-ui/i18n";
 import type { SearchInfo } from "@stepney141/minase-chushogi-ui/search-display";
@@ -9,6 +9,7 @@ import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
 
 export interface WorkerSessionHandlers {
   changed(snapshot: GameSnapshot): void;
+  analysisChanged?(snapshot: AnalysisSnapshot): void;
   searchInfo(seat: Seat, update: SearchInfo): void;
   connectionLogsChanged(logs: ConnectionLogs): void;
   connectionStateChanged(text: string, error: boolean): void;
@@ -48,7 +49,7 @@ export function createWorkerSession(
     handlers.connectionLogsChanged(logs);
   }
 
-  function close(): void {
+  function closeWorker(): void {
     if (closed) return;
     closed = true;
     worker.onmessage = worker.onerror = worker.onmessageerror = null;
@@ -64,16 +65,19 @@ export function createWorkerSession(
       worker.postMessage({ type: "line", line });
       log("sent", line);
     },
-    changed(snapshot): void {
-      if (snapshot.phase === "stopped") {
-        close();
-        if (snapshot.terminationReason !== undefined) {
-          handlers.connectionStateChanged(snapshot.terminationReason.split("\n", 1)[0], true);
+    changed(snapshot, engineError): void {
+      if (!snapshot.engineUsable) {
+        closeWorker();
+        if (engineError !== undefined) {
+          handlers.connectionStateChanged(engineError.split("\n", 1)[0], true);
         }
       } else if (snapshot.phase === "ready") {
         handlers.connectionStateChanged(tr({ ja: "エンジン接続済み", en: "Engine connected" }), false);
       }
       handlers.changed(snapshot);
+    },
+    analysisChanged(snapshot): void {
+      handlers.analysisChanged?.(snapshot);
     },
     searchInfo(seat, update): void {
       handlers.searchInfo(seat, update);
@@ -124,5 +128,10 @@ export function createWorkerSession(
   };
   handlers.connectionStateChanged(tr({ ja: "エンジンを読み込み中…", en: "Loading engine…" }), false);
   worker.postMessage({ type: "initialize", evaluation });
-  return { controller, close };
+  return {
+    controller,
+    close(): void {
+      if (!closed) controller.engineFailed(tr({ ja: "エンジンとの接続を閉じました。", en: "The engine connection closed." }));
+    },
+  };
 }

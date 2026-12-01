@@ -23,6 +23,7 @@ function snapshot(phase: GamePhase = "ready", seat: Seat = "white"): GameSnapsho
   const empty = { options: [], handshakeComplete: false };
   return {
     phase,
+    engineUsable: true,
     engines: { black: seat === "black" ? ENGINE : empty, white: seat === "white" ? ENGINE : empty },
     moves: [], evals: [], searches: [], boardSnapshots: [], ponderingSeats: [],
   };
@@ -85,6 +86,32 @@ function submit(): void {
 }
 
 afterEach(() => document.body.replaceChildren());
+
+it("reads analysis rules and the AI seat hash without submitting the game form", () => {
+  const { panel, start } = setup(FEDERATION, "white");
+  const changed = vi.fn();
+  panel.bindAnalysisSettingsChange(changed);
+  expect(panel.readAnalysisConfig()).toEqual({ ruleSet: FEDERATION, usiHash: 16 });
+  choosePreset("lishogi");
+  const hash = element<HTMLInputElement>("#black-usi-hash");
+  hash.value = "24";
+  hash.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(changed.mock.calls).toEqual([["rules"]]);
+  hash.dispatchEvent(new Event("change", { bubbles: true }));
+  expect(changed.mock.calls).toEqual([["rules"], ["engine"]]);
+  expect(panel.readAnalysisConfig()).toEqual({ ruleSet: LISHOGI, usiHash: 24 });
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("returns the unselected analysis rules and prevents a rematch when the engine is unusable", () => {
+  const { panel, settings, start } = setup("invalid");
+  expect(panel.readAnalysisConfig().ruleSet).toBe("");
+  choosePreset("federation");
+  panel.render(settings, { ...snapshot("finished"), engineUsable: false });
+  expect(element<HTMLButtonElement>("#start-game").disabled).toBe(true);
+  submit();
+  expect(start).not.toHaveBeenCalled();
+});
 
 describe("rule selection", () => {
   it.each([

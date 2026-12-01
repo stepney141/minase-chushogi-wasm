@@ -61,6 +61,7 @@ describe("position_preview through wasm-bindgen", () => {
       "12/3I1P2I3/PPPPP1PPPPPP/MVRHDNQDHRVM/A1B1TOXT1B1A/LFCSGKEGSCFL b";
     expect(position_preview(INITIAL_BASE, ["7i7h 6d6e"], FEDERATION_RULES)).toEqual({
       sfen: `${afterSecondPawn} - 3 -`, boards: [AFTER_FIRST_PAWN, afterSecondPawn],
+      canonicalMoves: ["7i7h", "6d6e"],
     });
   });
 
@@ -68,7 +69,16 @@ describe("position_preview through wasm-bindgen", () => {
     const board = "10k1/12/12/12/12/12/12/12/12/12/12/K10G b";
     expect(position_preview(WHITE_KING_BASE, ["1a2a"], NO_EXHAUSTION_RULES)).toEqual({
       sfen: `${board} - 42 -`, boards: [board],
+      canonicalMoves: ["1a2a"],
     });
+  });
+
+  it.each([
+    ["11k/12/12/12/6P5/12/12/4+H7/12/12/12/K11 b - 1", "6e6d=", "6e6d"],
+    ["11k/12/12/12/12/6+H5/12/12/12/12/12/K11 b - 1", "6f6e6d", "6f6d"],
+    ["11k/12/12/12/12/6+H5/12/12/12/12/12/K11 b - 1", "6f6g6f", "6f6e6f"],
+  ])("normalizes %s / %s", (base, move, expected) => {
+    expect(position_preview(base, [move], NO_EXHAUSTION_RULES).canonicalMoves).toEqual([expected]);
   });
 
   it("writes a promoted piece to the replayed board", () => {
@@ -135,7 +145,9 @@ describe("position_preview through wasm-bindgen", () => {
   });
 
   it("writes the full five-field SFEN without replaying any moves", () => {
-    expect(position_preview(WHITE_KING_BASE, [], LISHOGI_RULES)).toEqual({ sfen: `${WHITE_KING_BASE} -`, boards: [] });
+    expect(position_preview(WHITE_KING_BASE, [], LISHOGI_RULES)).toEqual({
+      sfen: `${WHITE_KING_BASE} -`, boards: [], canonicalMoves: [],
+    });
     const withMetadata = "11k/12/6P5/12/12/12/5R6/12/12/12/12/K11 w 7g 9999 6c";
     expect(position_preview(withMetadata, [], "L0,P1,R1,E2").sfen).toBe(withMetadata);
   });

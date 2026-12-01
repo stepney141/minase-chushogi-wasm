@@ -31,6 +31,8 @@ export interface SettingsDraft {
 export interface SettingsPanel {
   bindEngineSelects(change: (seat: Seat, name: string) => void): void;
   readDraft(): SettingsDraft;
+  readAnalysisConfig(): { readonly ruleSet: string; readonly usiHash?: number };
+  bindAnalysisSettingsChange(changed: (kind: "rules" | "engine") => void): void;
   readSeatInputs(): Partial<Record<Seat, SeatInputs>>;
   bindSettingsForm(getStartPosition: () => StartPosition, start: (settings: GameSettings) => void): void;
   bindStartPositionEditor(edit: (rules: string) => void): void;
@@ -196,9 +198,11 @@ export function createSettingsPanel(
   let initialRuleValue: string | undefined;
   let positionLabel = "";
   let movetimeEdited = false;
+  let ruleChanged: (() => void) | undefined;
   const rules = createRuleSettings(root, () => {
     updateStartButton();
     renderSummary(readTimeControl(dialog, engineSeats));
+    ruleChanged?.();
   });
 
   function openSettings(): void {
@@ -304,6 +308,24 @@ export function createSettingsPanel(
         open: dialog.open,
       };
     },
+    readAnalysisConfig() {
+      const usiHash = root.querySelector<HTMLInputElement>(`#${seat}-usi-hash`)?.valueAsNumber;
+      return { ruleSet: rules.read(), usiHash };
+    },
+    bindAnalysisSettingsChange(changed): void {
+      let previousRules = rules.read();
+      ruleChanged = () => {
+        const nextRules = rules.read();
+        if (previousRules === nextRules) return;
+        previousRules = nextRules;
+        changed("rules");
+      };
+      dialog.addEventListener("change", (event) => {
+        if (event.target instanceof HTMLInputElement && event.target.id === `${seat}-usi-hash`) {
+          changed("engine");
+        }
+      });
+    },
     readSeatInputs(): Partial<Record<Seat, SeatInputs>> {
       const drafts: Partial<Record<Seat, SeatInputs>> = {};
       for (const seat of engineSeats) {
@@ -379,6 +401,7 @@ export function createSettingsPanel(
       renderOptionalSettings(root, settings, engineSeats, limits);
       canStart =
         snapshot !== undefined &&
+        snapshot.engineUsable &&
         engineSeats.every((seat) => snapshot.engines[seat].handshakeComplete) &&
         (snapshot.phase === "ready" || snapshot.phase === "finished");
       phase = snapshot?.phase;

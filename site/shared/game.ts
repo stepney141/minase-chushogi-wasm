@@ -1,3 +1,11 @@
+import {
+  createAnalysisSearchState,
+  effectiveAnalysisMultiPvMax,
+  updateAnalysisSearch,
+  type AnalysisSearchState,
+  type AnalysisTarget,
+} from "@stepney141/minase-chushogi-ui/analysis";
+import type { AnalysisRunState } from "@stepney141/minase-chushogi-ui/analysis-panel";
 import type { ClockSnapshot, GameOutcome, GamePhase } from "@stepney141/minase-chushogi-ui/game-view";
 import { seatName, tr } from "@stepney141/minase-chushogi-ui/i18n";
 import { parseRuleSet, serializeRuleSet } from "@stepney141/minase-chushogi-ui/rules";
@@ -7,6 +15,7 @@ import { formatGoCommand, formatPositionCommand } from "@stepney141/minase-chush
 import {
   effectiveSeatLimits,
   LIMITED_SPIN_OPTIONS,
+  USI_HASH,
   validateGameSettings,
 } from "./state";
 import type { GameSettings } from "./types";
@@ -43,6 +52,7 @@ export interface EngineMetadata {
 
 export interface GameSnapshot {
   readonly phase: GamePhase;
+  readonly engineUsable: boolean;
   readonly engines: Readonly<Record<Seat, EngineMetadata>>;
   readonly moves: readonly string[];
   readonly searches: readonly SearchDisplay[];
@@ -60,10 +70,42 @@ export interface GameSnapshot {
 
 export interface GameControllerObserver {
   send(seat: Seat, line: string): void;
-  changed(snapshot: GameSnapshot): void;
+  changed(snapshot: GameSnapshot, engineError?: string): void;
+  analysisChanged?(snapshot: AnalysisSnapshot): void;
   searchInfo(seat: Seat, update: SearchInfo): void;
   diagnostic(message: string): void;
 }
+
+export interface AnalysisSnapshot {
+  readonly active: boolean;
+  readonly target?: AnalysisTarget;
+  readonly run: AnalysisRunState;
+}
+
+export interface AnalysisRequest {
+  readonly ruleSet: string;
+  readonly usiHash?: number;
+  readonly multiPv: number;
+  readonly target: AnalysisTarget;
+}
+
+type AnalysisConfig = Pick<AnalysisRequest, "ruleSet" | "usiHash" | "multiPv">;
+
+interface PendingAnalysis {
+  readonly id: number;
+  readonly config: AnalysisConfig;
+  readonly target: AnalysisTarget;
+  readonly position: string;
+}
+
+type AnalysisWork =
+  | { readonly kind: "checking-state"; readonly request: PendingAnalysis }
+  | { readonly kind: "searching"; readonly request: PendingAnalysis; search: AnalysisSearchState };
+
+type ReadyBarrier =
+  | { readonly kind: "drain" }
+  | { readonly kind: "analysis-configure"; readonly requestId: number; readonly config: AnalysisConfig; failed: boolean }
+  | { readonly kind: "game-ready" };
 
 interface MutableEngineMetadata {
   initialRules?: string;
@@ -84,6 +126,7 @@ interface MutableClock {
 }
 
 interface ParsedState {
+  readonly rules: string;
   readonly board: string;
   readonly side: Seat;
   readonly status:
@@ -101,6 +144,7 @@ interface PonderSearch {
 
 type InternalPhase =
   | GamePhase
+  | "awaiting-analysis-drain"
   | "awaiting-ready"
   | "awaiting-start-state"
   | "awaiting-turn-state"
@@ -120,6 +164,7 @@ export class GameController {
     white: { options: [], handshakeComplete: false },
   };
   #phase: InternalPhase = "idle";
+  #engineUsable = true;
   #settings?: GameSettings;
   #firstSeat?: Seat;
   #expectedStartBoard?: string;
@@ -132,7 +177,14 @@ export class GameController {
   #latestSearch = createSearchDisplay();
   #pendingPonder?: { readonly move: string; state?: ParsedState };
   #ponder?: PonderSearch;
-  #drainingReady = 0;
+  readonly #readyQueue: ReadyBarrier[] = [];
+  #analysisSnapshot: AnalysisSnapshot = { active: false, run: { kind: "idle" } };
+  #analysisRequestId = 0;
+  #activeAnalysisRequestId?: number;
+  #pendingAnalysis?: PendingAnalysis;
+  #analysisWork?: AnalysisWork;
+  #appliedAnalysisConfig?: AnalysisConfig;
+  #lastTerminal?: { readonly key: string; readonly reason: string };
   #outcome?: GameOutcome;
   #terminationReason?: string;
   #clock?: MutableClock;
@@ -152,6 +204,7 @@ export class GameController {
     const turnActivity = publicTurnActivity(this.#phase);
     const snapshot: GameSnapshot = {
       phase: publicPhase(this.#phase),
+      engineUsable: this.#engineUsable,
       engines: {
         black: copyEngineMetadata(this.#engines.black),
         white: copyEngineMetadata(this.#engines.white),
@@ -231,7 +284,8 @@ export class GameController {
   }
 
   startGame(settings: GameSettings, expectedStartBoard: string): void {
-    if (this.#phase !== "ready" && this.#phase !== "finished") {
+    if (!this.#engineUsable) throw new Error(engineUnavailable());
+    if (!this.#canStart()) {
       throw new Error(tr({ ja: "エンジンの初期化が完了していません。", en: "The engine has not finished initializing." }));
     }
     const seat = this.#engineSeat;
@@ -250,6 +304,10 @@ export class GameController {
     }
 
     const ruleSet = serializeRuleSet(parseRuleSet(settings.ruleSet));
+    this.#pendingAnalysis = undefined;
+    this.#appliedAnalysisConfig = undefined;
+    this.#lastTerminal = undefined;
+    this.#stopAnalysisWork();
     this.#clearDeadline();
     this.#settings = { ...settings, ruleSet };
     this.#firstSeat = undefined;
@@ -274,23 +332,35 @@ export class GameController {
             },
           }
         : undefined;
-    this.#phase = "awaiting-ready";
+    this.#phase = "awaiting-analysis-drain";
+    this.#emitAnalysis({ active: false, run: { kind: "idle" } });
+    if (this.#readyQueue.length === 0) this.#prepareGame();
+    this.#emit();
+  }
 
+  #prepareGame(): void {
+    const seat = this.#engineSeat;
+    const settings = this.#settings;
+    const seatSettings = settings?.seats[seat];
+    if (settings === undefined || seatSettings?.kind !== "engine") {
+      throw new Error("Engine settings are missing for the requested game.");
+    }
+    this.#phase = "awaiting-ready";
     if (this.#declaresOption(seat, "USI_Variant")) {
       this.#observer.send(seat, "setoption name USI_Variant value chushogi");
     }
-    this.#observer.send(seat, `setoption name RuleSet value ${ruleSet}`);
+    this.#observer.send(seat, `setoption name RuleSet value ${settings.ruleSet}`);
     for (const option of LIMITED_SPIN_OPTIONS) {
       const value = seatSettings[option.field];
       if (value !== undefined && this.#declaresOption(seat, option.name)) {
         this.#observer.send(seat, `setoption name ${option.name} value ${value}`);
       }
     }
-    this.#observer.send(seat, "isready");
-    this.#emit();
+    this.#sendIsReady({ kind: "game-ready" });
   }
 
   receive(seat: Seat, line: string): void {
+    if (!this.#engineUsable) return;
     if (seat !== this.#engineSeat) {
       this.#fail(tr({
         ja: `${seat}から未割り当てのエンジン応答を受信しました。`,
@@ -298,9 +368,13 @@ export class GameController {
       }));
       return;
     }
-    // Drain all replies from earlier games before accepting this game's readyok.
-    if (this.#drainingReady > 0) {
-      if (line === "readyok") this.#drainingReady -= 1;
+    const barrier = this.#readyQueue[0];
+    if (barrier !== undefined && barrier.kind !== "game-ready") {
+      this.#receiveAnalysisBarrier(barrier, line);
+      return;
+    }
+    if (this.#analysisWork !== undefined) {
+      this.#receiveAnalysis(this.#analysisWork, line);
       return;
     }
     if (this.#phase === "idle" || this.#phase === "stopped" || this.#phase === "finished") {
@@ -359,6 +433,7 @@ export class GameController {
         this.#receiveSearch(seat, line);
         break;
       case "awaiting-human-move":
+      case "awaiting-analysis-drain":
       case "ready":
       case "starting":
       case "playing":
@@ -436,6 +511,193 @@ export class GameController {
     this.#fail(reason);
   }
 
+  startAnalysis(request: AnalysisRequest): void {
+    if (!this.#canStart()) {
+      this.#emitAnalysis({ active: false, run: { kind: "error", message: engineUnavailable() } });
+      return;
+    }
+    const { target } = request;
+    let config: AnalysisConfig;
+    let position: string;
+    try {
+      const ruleSet = serializeRuleSet(parseRuleSet(request.ruleSet));
+      const limits = effectiveSeatLimits(this.#engines[this.#engineSeat]);
+      const usiHash = this.#declaresOption(this.#engineSeat, USI_HASH.name) ? request.usiHash : undefined;
+      if (usiHash !== undefined &&
+          (limits.usiHash === undefined || !Number.isSafeInteger(usiHash) || usiHash < 1 || usiHash > limits.usiHash)) {
+        throw new Error(tr({
+          ja: `USI_Hash は 1〜${limits.usiHash} MiB の整数で指定してください。`,
+          en: `USI_Hash must be an integer from 1 to ${limits.usiHash} MiB.`,
+        }));
+      }
+      const { multiPv } = request;
+      const max = effectiveAnalysisMultiPvMax(limits.multiPv);
+      if (!Number.isSafeInteger(multiPv) || multiPv < 1 || multiPv > max) {
+        throw new Error(tr({
+          ja: `MultiPV は 1〜${max} の整数で指定してください。`,
+          en: `MultiPV must be an integer from 1 to ${max}.`,
+        }));
+      }
+      config = { ruleSet, usiHash, multiPv };
+      position = formatPositionCommand({ baseSfen: target.baseSfen, moves: [] }, target.moves);
+    } catch (error: unknown) {
+      this.#pendingAnalysis = undefined;
+      this.#stopAnalysisWork();
+      this.#emitAnalysis({ active: true, target, run: {
+        kind: "error", message: error instanceof Error ? error.message : String(error),
+      } });
+      return;
+    }
+
+    const active = this.#pendingAnalysis ?? this.#analysisWork?.request;
+    if (
+      this.#analysisSnapshot.active &&
+      active !== undefined &&
+      sameAnalysisRequest(active, config, position, target) &&
+      (this.#pendingAnalysis !== undefined || this.#readyQueue.length === 0)
+    ) {
+      return;
+    }
+
+    const pending = { id: ++this.#analysisRequestId, config, target, position };
+    this.#pendingAnalysis = pending;
+    this.#stopAnalysisWork();
+    if (this.#showCachedTerminal(pending)) return;
+    this.#emitAnalysis({ active: true, target, run: { kind: "preparing" } });
+    if (this.#readyQueue.length === 0) this.#beginPendingAnalysis();
+  }
+
+  stopAnalysis(): void {
+    this.#pendingAnalysis = undefined;
+    this.#stopAnalysisWork();
+    this.#emitAnalysis({ active: false, run: { kind: "idle" } });
+  }
+
+  #canStart(): boolean {
+    return this.#engineUsable && this.#engines[this.#engineSeat].handshakeComplete &&
+      (this.#phase === "ready" || this.#phase === "finished");
+  }
+
+  #stopAnalysisWork(): void {
+    this.#activeAnalysisRequestId = undefined;
+    if (this.#analysisWork === undefined) return;
+    this.#analysisWork = undefined;
+    this.#sendGameover("gameover");
+  }
+
+  #showCachedTerminal(request: PendingAnalysis): boolean {
+    if (this.#lastTerminal?.key !== analysisKey(request) ||
+        !sameAnalysisConfig(this.#appliedAnalysisConfig, request.config)) return false;
+    this.#pendingAnalysis = undefined;
+    this.#emitAnalysis({ active: true, target: request.target, run: {
+      kind: "terminal", reason: this.#lastTerminal.reason,
+    } });
+    return true;
+  }
+
+  #beginPendingAnalysis(): void {
+    const request = this.#pendingAnalysis;
+    if (request === undefined || this.#showCachedTerminal(request)) return;
+    const { config } = request;
+    const seat = this.#engineSeat;
+    if (sameAnalysisConfig(this.#appliedAnalysisConfig, config)) {
+      this.#pendingAnalysis = undefined;
+      this.#activeAnalysisRequestId = request.id;
+      this.#analysisWork = { kind: "checking-state", request };
+      this.#observer.send(seat, request.position);
+      this.#observer.send(seat, "state");
+      return;
+    }
+    this.#appliedAnalysisConfig = undefined;
+    if (this.#declaresOption(seat, "USI_Variant")) {
+      this.#observer.send(seat, "setoption name USI_Variant value chushogi");
+    }
+    this.#observer.send(seat, `setoption name RuleSet value ${config.ruleSet}`);
+    if (config.usiHash !== undefined) {
+      this.#observer.send(seat, `setoption name USI_Hash value ${config.usiHash}`);
+    }
+    this.#observer.send(seat, `setoption name MultiPV value ${config.multiPv}`);
+    this.#sendIsReady({ kind: "analysis-configure", requestId: request.id, config, failed: false });
+  }
+
+  #receiveAnalysisBarrier(barrier: Exclude<ReadyBarrier, { kind: "game-ready" }>, line: string): void {
+    if (line !== "readyok") {
+      if (barrier.kind === "analysis-configure" && line.startsWith("info string error:")) {
+        barrier.failed = true;
+        const pending = this.#pendingAnalysis;
+        if (pending?.id === barrier.requestId) {
+          this.#pendingAnalysis = undefined;
+          this.#emitAnalysis({ active: true, target: pending.target, run: { kind: "error", message: line } });
+        }
+      }
+      return;
+    }
+    this.#readyQueue.shift();
+    if (this.#readyQueue.length > 0) return;
+    if (this.#phase === "awaiting-analysis-drain") {
+      this.#prepareGame();
+      return;
+    }
+    if (barrier.kind === "analysis-configure" && !barrier.failed && this.#pendingAnalysis !== undefined) {
+      // A newer target can use the settings acknowledged by this barrier.
+      this.#appliedAnalysisConfig = barrier.config;
+    }
+    this.#beginPendingAnalysis();
+  }
+
+  #receiveAnalysis(work: AnalysisWork, line: string): void {
+    const { request } = work;
+    if (request.id !== this.#activeAnalysisRequestId) return;
+    const { target } = request;
+    if (line.startsWith("info string error:")) {
+      this.#rejectAnalysis(target, line);
+      return;
+    }
+    if (line.startsWith("info string ")) return;
+    if (work.kind === "checking-state") {
+      const state = parseState(line);
+      if (state?.rules !== request.config.ruleSet || state.board !== target.expectedBoard || state.side !== target.sideToMove) {
+        this.#rejectAnalysis(target, tr({
+          ja: `エンジンの局面応答が解析対象と一致しません: ${line}`,
+          en: `The engine's state does not match the analysis target: ${line}`,
+        }));
+        return;
+      }
+      if (state.status.kind !== "ongoing") {
+        const { reason } = state.status;
+        this.#lastTerminal = { key: analysisKey(request), reason };
+        this.#stopAnalysisWork();
+        this.#emitAnalysis({ active: true, target, run: { kind: "terminal", reason } });
+        return;
+      }
+      const search = createAnalysisSearchState();
+      this.#analysisWork = { kind: "searching", request, search };
+      this.#observer.send(this.#engineSeat, "go infinite");
+      this.#emitAnalysis({ active: true, target, run: { kind: "running", search } });
+      return;
+    }
+    const update = line.startsWith("info ") ? parseSearchInfo(line) : undefined;
+    if (update === undefined) {
+      this.#fail(tr({
+        ja: `解析中に不正なエンジン応答を受信しました: ${line}`,
+        en: `Invalid engine response during analysis: ${line}`,
+      }));
+    } else if (Object.keys(update).length > 0) {
+      work.search = updateAnalysisSearch(work.search, update, request.config.multiPv);
+      this.#emitAnalysis({ active: true, target, run: { kind: "running", search: work.search } });
+    }
+  }
+
+  #rejectAnalysis(target: AnalysisTarget, message: string): void {
+    this.#stopAnalysisWork();
+    this.#emitAnalysis({ active: true, target, run: { kind: "error", message } });
+  }
+
+  #emitAnalysis(snapshot: AnalysisSnapshot): void {
+    this.#analysisSnapshot = snapshot;
+    this.#observer.analysisChanged?.(snapshot);
+  }
+
   #receiveHandshake(seat: Seat, line: string): void {
     const engine = this.#engines[seat];
     if (line.startsWith("id name ")) {
@@ -490,6 +752,7 @@ export class GameController {
       this.#fail(tr({ ja: `${seat}の準備応答が不正です: ${line}`, en: `Expected readyok from ${seat}, got: ${line}` }));
       return;
     }
+    this.#readyQueue.shift();
     const position = this.#positionCommand([]);
     this.#phase = "awaiting-start-state";
     this.#observer.send(seat, "usinewgame");
@@ -784,8 +1047,12 @@ export class GameController {
   }
 
   #sendGameover(line: string): void {
-    this.#drainingReady += 1;
     this.#observer.send(this.#engineSeat, line);
+    this.#sendIsReady({ kind: "drain" });
+  }
+
+  #sendIsReady(barrier: ReadyBarrier): void {
+    this.#readyQueue.push(barrier);
     this.#observer.send(this.#engineSeat, "isready");
   }
 
@@ -848,7 +1115,18 @@ export class GameController {
   }
 
   #fail(reason: string): void {
-    if (this.#phase === "stopped") {
+    if (!this.#engineUsable) return;
+    this.#engineUsable = false;
+    this.#readyQueue.length = 0;
+    this.#pendingAnalysis = undefined;
+    this.#activeAnalysisRequestId = undefined;
+    this.#analysisWork = undefined;
+    if (this.#analysisSnapshot.active) {
+      this.#emitAnalysis({ ...this.#analysisSnapshot, active: false, run: { kind: "error", message: reason } });
+    }
+    this.#observer.diagnostic(reason);
+    if (this.#phase === "finished") {
+      this.#emit(reason);
       return;
     }
     this.#clearPonder();
@@ -860,8 +1138,7 @@ export class GameController {
     this.#activeSeat = undefined;
     this.#legalMoves = undefined;
     this.#terminationReason = reason;
-    this.#observer.diagnostic(reason);
-    this.#emit();
+    this.#emit(reason);
   }
 
   #startClock(seat: Seat): void {
@@ -922,8 +1199,8 @@ export class GameController {
     }
   }
 
-  #emit(): void {
-    this.#observer.changed(this.snapshot);
+  #emit(engineError?: string): void {
+    this.#observer.changed(this.snapshot, engineError);
   }
 }
 
@@ -936,6 +1213,33 @@ function copyEngineMetadata(metadata: MutableEngineMetadata): EngineMetadata {
     options: [...metadata.options],
     handshakeComplete: metadata.handshakeComplete,
   };
+}
+
+function engineUnavailable(): string {
+  return tr({ ja: "現在エンジンを利用できません。", en: "The engine is currently unavailable." });
+}
+
+function sameAnalysisConfig(applied: AnalysisConfig | undefined, requested: AnalysisConfig): boolean {
+  return applied?.ruleSet === requested.ruleSet &&
+    applied.usiHash === requested.usiHash && applied.multiPv === requested.multiPv;
+}
+
+function sameAnalysisRequest(
+  existing: PendingAnalysis,
+  config: AnalysisConfig,
+  position: string,
+  target: AnalysisTarget,
+): boolean {
+  return sameAnalysisConfig(existing.config, config) &&
+    existing.position === position &&
+    existing.target.expectedBoard === target.expectedBoard &&
+    existing.target.sideToMove === target.sideToMove &&
+    existing.target.playedMove === target.playedMove &&
+    existing.target.canonicalPlayedMove === target.canonicalPlayedMove;
+}
+
+function analysisKey({ config, position, target }: PendingAnalysis): string {
+  return JSON.stringify([config.ruleSet, config.usiHash, config.multiPv, position, target.expectedBoard, target.sideToMove]);
 }
 
 function parseOption(line: string): EngineOption | undefined {
@@ -966,8 +1270,9 @@ function parseState(line: string): ParsedState | undefined {
   if (match === null) {
     return undefined;
   }
-  const [, , boardPart, sideText, statusText] = match;
+  const [, rules, boardPart, sideText, statusText] = match;
   if (
+    rules === undefined ||
     boardPart === undefined ||
     boardPart.split("/").length !== 12 ||
     (sideText !== "b" && sideText !== "w") ||
@@ -978,7 +1283,7 @@ function parseState(line: string): ParsedState | undefined {
   const side = sideText === "b" ? "black" : "white";
   const board = `${boardPart} ${sideText}`;
   if (statusText === "ongoing") {
-    return { board, side, status: { kind: "ongoing" } };
+    return { rules, board, side, status: { kind: "ongoing" } };
   }
 
   const win = /^win (black|white) (\S+)$/.exec(statusText);
@@ -992,7 +1297,7 @@ function parseState(line: string): ParsedState | undefined {
     ) {
       return undefined;
     }
-    return { board, side, status: { kind: "win", winner, reason } };
+    return { rules, board, side, status: { kind: "win", winner, reason } };
   }
 
   const draw = /^draw (\S+)$/.exec(statusText);
@@ -1000,7 +1305,7 @@ function parseState(line: string): ParsedState | undefined {
   if (reason === undefined || !DRAW_REASONS.has(reason)) {
     return undefined;
   }
-  return { board, side, status: { kind: "draw", reason } };
+  return { rules, board, side, status: { kind: "draw", reason } };
 }
 
 function parseMoves(line: string): readonly string[] | undefined {
@@ -1074,6 +1379,7 @@ function parseSearchInfo(line: string): SearchInfo | undefined {
 
 function publicPhase(phase: InternalPhase): GamePhase {
   switch (phase) {
+    case "awaiting-analysis-drain":
     case "awaiting-ready":
     case "awaiting-start-state":
       return "starting";

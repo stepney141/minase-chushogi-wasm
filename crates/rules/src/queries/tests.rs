@@ -106,6 +106,21 @@ fn previews_two_pawn_moves_from_the_initial_position() {
     let preview = position_preview(&base, "7i7h 6d6e", FEDERATION_RULES).expect("legal opening");
     assert_eq!(preview.sfen, format!("{second} - 3 -"));
     assert_eq!(preview.boards, [first, second]);
+    assert_eq!(preview.canonical_moves, ["7i7h", "6d6e"]);
+}
+
+#[test]
+fn normalizes_non_promotion_two_stage_and_jitto_notation() {
+    let pawn = "11k/12/12/12/6P5/12/12/4+H7/12/12/12/K11 b - 1";
+    let falcon = "11k/12/12/12/12/6+H5/12/12/12/12/12/K11 b - 1";
+    for (base, input, expected) in [
+        (pawn, "6e6d=", "6e6d"),
+        (falcon, "6f6e6d", "6f6d"),
+        (falcon, "6f6g6f", "6f6e6f"),
+    ] {
+        let preview = position_preview(base, input, NO_EXHAUSTION_RULES).expect("legal move");
+        assert_eq!(preview.canonical_moves, [expected]);
+    }
 }
 
 #[test]
@@ -270,6 +285,7 @@ fn writes_a_five_field_sfen_without_replaying_any_moves() {
     let preview = position_preview(WHITE_KING_BASE, "", LISHOGI_RULES).expect("valid base");
     assert_eq!(preview.sfen, format!("{WHITE_KING_BASE} -"));
     assert_eq!(preview.boards, Vec::<String>::new());
+    assert!(preview.canonical_moves.is_empty());
     let with_metadata = "11k/12/6P5/12/12/12/5R6/12/12/12/12/K11 w 7g 9999 6c";
     assert_eq!(
         position_preview(with_metadata, "", "L0,P1,R1,E2")

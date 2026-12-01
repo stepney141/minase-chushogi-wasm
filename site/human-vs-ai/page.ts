@@ -1,3 +1,5 @@
+import { buildAnalysisTarget, DEFAULT_ANALYSIS_MULTIPV, effectiveAnalysisMultiPvMax } from "@stepney141/minase-chushogi-ui/analysis";
+import { createAnalysisPanel, type AnalysisPanelView } from "@stepney141/minase-chushogi-ui/analysis-panel";
 import { createBoardInput, type BoardInput } from "@stepney141/minase-chushogi-ui/board-input";
 import { boardPanelTemplate, createBoardPanel } from "@stepney141/minase-chushogi-ui/board-panel";
 import { confirmDialogTemplate, createConfirmDialog } from "@stepney141/minase-chushogi-ui/confirm-dialog";
@@ -16,10 +18,13 @@ import {
   isViewingLivePosition,
   viewRecordedSearches,
   viewLivePosition,
+  viewKifuPly,
   type KifuState,
 } from "@stepney141/minase-chushogi-ui/kifu";
 import { createKifuPanel, kifuTemplate } from "@stepney141/minase-chushogi-ui/kifu-panel";
 import type { PositionDraft } from "@stepney141/minase-chushogi-ui/position-editor";
+import type { PositionPreview } from "@stepney141/minase-chushogi-ui/position-preview";
+import { parseRuleSet, serializeRuleSet } from "@stepney141/minase-chushogi-ui/rules";
 import { createSearchInfoBySeat, updateSearchInfo, type SearchInfoBySeat } from "@stepney141/minase-chushogi-ui/search-display";
 import { createSearchInfo, searchInfoTemplate, type SearchInfoView } from "@stepney141/minase-chushogi-ui/search-info";
 import type { Seat } from "@stepney141/minase-chushogi-ui/seat";
@@ -37,10 +42,11 @@ import {
   applyEngineInputs,
   createDefaultGameSettings,
   declaredSettingsDefaults,
+  effectiveSeatLimits,
   rememberEngineInputs,
 } from "../shared/state";
 import type { EngineAssignment, EngineEntry } from "../shared/engines";
-import type { GameSnapshot } from "../shared/game";
+import type { AnalysisSnapshot, GameSnapshot } from "../shared/game";
 import type { WorkerSession } from "../shared/worker-session";
 import type { SettingsDraft, SettingsPanel } from "../shared/settings-panel";
 import type { EngineInputs } from "../shared/state";
@@ -48,8 +54,7 @@ import type { GameSettings } from "../shared/types";
 
 const GAME_TABS = [
   { id: "settings", label: { ja: "対局", en: "Game" } },
-  { id: "kifu", label: { ja: "棋譜", en: "Moves" } },
-  { id: "analysis", label: { ja: "解析", en: "Analysis" } },
+  { id: "kifu", label: { ja: "棋譜・解析", en: "Moves & Analysis" } },
   { id: "log", label: { ja: "ログ", en: "Log" } },
 ] as const;
 
@@ -75,18 +80,31 @@ export function mountHumanVsAiPage(
     startPosition: INITIAL_START_POSITION,
     boardSfen: INITIAL_START_POSITION.baseSfen,
     boards: [],
+    canonicalMoves: [],
   };
   let settings: GameSettings = createDefaultGameSettings(initialRules, engineSeat);
   let searchInfo: SearchInfoBySeat = createSearchInfoBySeat();
   let kifu = createKifuFromStartPosition(startDraft.startPosition, startDraft.boards);
   let isGameKifu = false;
   let gameSnapshot: GameSnapshot | undefined;
+  let gameRuleSet: string | undefined;
+  let startDraftRuleSet: string | undefined;
+  let editingPosition = false;
+  let analysisActive = false;
+  let analysisMultiPv = DEFAULT_ANALYSIS_MULTIPV;
+  let analysisMultiPvMax = effectiveAnalysisMultiPvMax();
+  let analysisSnapshot: AnalysisSnapshot = { active: false, run: { kind: "idle" } };
+  let ruleValidationRevision = 0;
+  let rematchValidationRevision = 0;
+  let ruleValidationPending = false;
+  let ruleValidationError: string | undefined;
   let declaredSettingsInitialized = false;
   let engineNames = namesForSeats(humanSeat);
   let sessionVersion = 0;
   let session: WorkerSession | undefined;
   let settingsPanel: SettingsPanel;
   let searchInfoView: SearchInfoView;
+  let analysisPanel: AnalysisPanelView;
   let connectionLog: ConnectionLogView;
   let boardInput: BoardInput;
 
@@ -107,8 +125,6 @@ export function mountHumanVsAiPage(
           <div id="settings-slot" role="tabpanel" aria-labelledby="tab-settings" tabindex="0"></div>
           <div id="kifu-slot" role="tabpanel" aria-labelledby="tab-kifu" tabindex="0" hidden>
             ${kifuTemplate()}
-          </div>
-          <div id="analysis-slot" role="tabpanel" aria-labelledby="tab-analysis" tabindex="0" hidden>
             <div id="search-slot"></div>
             ${evalCardTemplate()}
           </div>
@@ -158,6 +174,7 @@ export function mountHumanVsAiPage(
     );
     renderKifu();
     renderSearch();
+    if (analysisActive) syncAnalysis();
   }
 
   const kifuPanel = createKifuPanel(root, () => kifu, navigateTo);
@@ -211,14 +228,23 @@ export function mountHumanVsAiPage(
     settingsPanel.bindEngineSelects((_seat, name) => changeEngine(name));
     settingsPanel.setStartPosition(startDraft.startPosition);
     settingsPanel.bindStartPositionEditor(editStartPosition);
+    settingsPanel.bindAnalysisSettingsChange((kind) => {
+      if (kind === "rules" && !isGameKifu) void revalidateLoadedMoves();
+      if (kind === "engine" && analysisActive) syncAnalysis();
+    });
     settingsPanel.bindSettingsForm(() => startDraft.startPosition, (nextSettings) => {
-      const previousSettings = settings;
-      settings = nextSettings;
       try {
-        requireSession().controller.startGame(settings, startDraft.boardSfen.split(" ", 2).join(" "));
-        settingsPanel.setStatus(tr({ ja: "対局を開始しました。", en: "The game has started." }), false);
+        if (!isGameKifu) {
+          if (ruleValidationPending) throw new Error(checkingRulesMessage());
+          if (ruleValidationError !== undefined) throw new Error(ruleValidationError);
+        }
+        const nextRuleSet = serializeRuleSet(parseRuleSet(nextSettings.ruleSet));
+        if (isGameKifu && startDraft.startPosition.moves.length > 0 && startDraftRuleSet !== nextRuleSet) {
+          void revalidateAndStartRematch(nextSettings, nextRuleSet);
+          return;
+        }
+        beginGame(nextSettings, nextRuleSet);
       } catch (error: unknown) {
-        settings = previousSettings;
         const message = error instanceof Error ? error.message : String(error);
         settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
       }
@@ -234,8 +260,21 @@ export function mountHumanVsAiPage(
     });
 
     const engineSeats = [engineSeat];
-    searchSlot.innerHTML = searchInfoTemplate(engineSeats);
-    searchInfoView = createSearchInfo(searchSlot, engineSeats);
+    searchSlot.innerHTML = searchInfoTemplate(engineSeats, { analysis: true });
+    searchInfoView = createSearchInfo(searchSlot, engineSeats, { analysis: true });
+    analysisPanel = createAnalysisPanel(searchSlot, {
+      onToggle(active): void {
+        analysisActive = active;
+        if (active) syncAnalysis();
+        else requireSession().controller.stopAnalysis();
+      },
+      onMultiPvChange(multiPv): void {
+        if (analysisMultiPv === multiPv) return;
+        analysisMultiPv = multiPv;
+        if (analysisActive) syncAnalysis();
+        else renderAnalysis();
+      },
+    });
     logSlot.innerHTML = logPanelTemplate(engineSeats);
     queryElement<HTMLDetailsElement>(".log-panel", logSlot).open = true;
     connectionLog = createConnectionLog(logSlot, engineSeats);
@@ -243,22 +282,43 @@ export function mountHumanVsAiPage(
   }
 
   function editStartPosition(rules: string): void {
+    rematchValidationRevision += 1;
+    editingPosition = true;
+    analysisActive = false;
+    requireSession().controller.stopAnalysis();
     boardPanel.editPosition({
       initial: startDraft,
       rules,
       preview: fetchPositionPreview,
       finish(result): void {
-        if (result !== undefined) {
+        if (result !== undefined && result !== startDraft) {
+          ruleValidationRevision += 1;
+          ruleValidationPending = false;
+          ruleValidationError = undefined;
+          gameRuleSet = undefined;
           startDraft = result;
+          startDraftRuleSet = result.startPosition.moves.length > 0
+            ? serializeRuleSet(parseRuleSet(rules))
+            : undefined;
           settingsPanel.setStartPosition(startDraft.startPosition);
           resetKifu(false);
           renderKifu(true);
           renderSearch();
+        } else if (result === startDraft && isGameKifu) {
+          gameRuleSet = undefined;
+          resetKifu(false);
+          renderKifu(true);
+          renderSearch();
+          if (startDraft.startPosition.moves.length > 0 && startDraftRuleSet !== rules) {
+            void revalidateLoadedMoves();
+          }
         } else {
           boardPanel.render(kifu);
         }
         gameTabs.select("settings");
+        editingPosition = false;
         settingsPanel.setEditingPosition(false);
+        renderAnalysis();
       },
     });
     boardPanel.render(kifu);
@@ -286,6 +346,9 @@ export function mountHumanVsAiPage(
           }
           searchInfo = updateSearchInfo(searchInfo, seat, update);
           if (isViewingLivePosition(kifu)) renderSearch();
+        },
+        analysisChanged(snapshot): void {
+          if (version === sessionVersion) applyAnalysisSnapshot(snapshot);
         },
         connectionLogsChanged(logs): void {
           if (version === sessionVersion) {
@@ -319,12 +382,16 @@ export function mountHumanVsAiPage(
 
   function resetSession(nextHumanSeat: Seat, nextEngineName: string): void {
     const draft = settingsPanel.readDraft();
+    const rulesChangedSinceGame = isGameKifu && startDraft.startPosition.moves.length > 0 && draft.rules !== startDraftRuleSet;
     if (declaredSettingsInitialized) {
       inputs = rememberEngineInputs(
         inputs, assignment, settingsPanel.readSeatInputs(), [engineSeat],
       );
     }
     sessionVersion += 1;
+    rematchValidationRevision += 1;
+    analysisActive = false;
+    analysisSnapshot = { active: false, run: { kind: "idle" } };
     session?.close();
     session = undefined;
     boardInput.endTurn();
@@ -337,6 +404,7 @@ export function mountHumanVsAiPage(
     settings = createDefaultGameSettings(initialRules, engineSeat);
     searchInfo = createSearchInfoBySeat();
     gameSnapshot = undefined;
+    gameRuleSet = undefined;
     declaredSettingsInitialized = false;
     engineNames = namesForSeats(humanSeat);
     resetKifu(false);
@@ -344,6 +412,7 @@ export function mountHumanVsAiPage(
     mountSeatDependentViews(draft);
     openSession();
     renderAll(true);
+    if (rulesChangedSinceGame) void revalidateLoadedMoves();
   }
 
   function applyGameSnapshot(snapshot: GameSnapshot): void {
@@ -357,6 +426,8 @@ export function mountHumanVsAiPage(
       searchInfo = createSearchInfoBySeat();
     }
     gameSnapshot = snapshot;
+    analysisMultiPvMax = effectiveAnalysisMultiPvMax(effectiveSeatLimits(snapshot.engines[engineSeat]).multiPv);
+    analysisMultiPv = Math.min(analysisMultiPv, analysisMultiPvMax);
     engineNames = {
       black:
         humanSeat === "black"
@@ -419,11 +490,137 @@ export function mountHumanVsAiPage(
     );
   }
 
+  function analysisEnabled(): boolean {
+    return !editingPosition && gameSnapshot !== undefined && gameSnapshot.engineUsable &&
+      gameSnapshot.engines[engineSeat].handshakeComplete &&
+      (gameSnapshot.phase === "ready" || gameSnapshot.phase === "finished");
+  }
+
+  function renderAnalysis(): void {
+    analysisPanel.render({
+      ...analysisSnapshot,
+      enabled: analysisEnabled(),
+      multiPv: analysisMultiPv,
+      multiPvMax: analysisMultiPvMax,
+    });
+    searchInfoView.setLiveAnalysisActive(analysisSnapshot.active);
+  }
+
+  function applyAnalysisSnapshot(snapshot: AnalysisSnapshot): void {
+    analysisActive = snapshot.active;
+    analysisSnapshot = snapshot;
+    renderAnalysis();
+  }
+
+  function beginGame(nextSettings: GameSettings, nextRuleSet: string): void {
+    const previousSettings = settings;
+    const previousGameRuleSet = gameRuleSet;
+    const previousAnalysisActive = analysisActive;
+    try {
+      rematchValidationRevision += 1;
+      gameRuleSet = nextRuleSet;
+      settings = { ...nextSettings, ruleSet: nextRuleSet };
+      analysisActive = false;
+      requireSession().controller.startGame(settings, startDraft.boardSfen.split(" ", 2).join(" "));
+      settingsPanel.setStatus(tr({ ja: "対局を開始しました。", en: "The game has started." }), false);
+    } catch (error: unknown) {
+      settings = previousSettings;
+      gameRuleSet = previousGameRuleSet;
+      analysisActive = previousAnalysisActive;
+      throw error;
+    }
+  }
+
+  async function revalidateAndStartRematch(nextSettings: GameSettings, nextRuleSet: string): Promise<void> {
+    const revision = ++rematchValidationRevision;
+    const version = sessionVersion;
+    const draft = startDraft;
+    const { baseSfen, moves } = draft.startPosition;
+    settingsPanel.setStatus(checkingRulesMessage(), false);
+    let preview: PositionPreview;
+    try {
+      preview = await fetchPositionPreview(baseSfen, moves, nextRuleSet);
+    } catch (error: unknown) {
+      if (revision !== rematchValidationRevision || version !== sessionVersion || draft !== startDraft) return;
+      const message = error instanceof Error ? error.message : String(error);
+      settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
+      return;
+    }
+    if (revision !== rematchValidationRevision || version !== sessionVersion || draft !== startDraft || editingPosition || !isGameKifu) {
+      return;
+    }
+    startDraft = { ...draft, boardSfen: preview.sfen, boards: preview.boards, canonicalMoves: preview.canonicalMoves };
+    startDraftRuleSet = nextRuleSet;
+    try {
+      beginGame(nextSettings, nextRuleSet);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      settingsPanel.setStatus(tr({ ja: `対局を開始できません: ${message}`, en: `Cannot start the game: ${message}` }), true);
+    }
+  }
+
+  function syncAnalysis(): void {
+    if (!analysisEnabled()) return;
+    if (ruleValidationPending) {
+      applyAnalysisSnapshot({ active: true, run: { kind: "preparing" } });
+      return;
+    }
+    if (ruleValidationError !== undefined) {
+      applyAnalysisSnapshot({ active: true, run: { kind: "error", message: ruleValidationError } });
+      return;
+    }
+    const config = settingsPanel.readAnalysisConfig();
+    const ruleSet = isGameKifu ? gameRuleSet : config.ruleSet;
+    if (ruleSet === undefined) throw new Error("The recorded game is missing its rule set.");
+    const target = buildAnalysisTarget(kifu, displayedMoves(), startDraft.canonicalMoves);
+    requireSession().controller.startAnalysis({ ...config, ruleSet, multiPv: analysisMultiPv, target });
+  }
+
+  async function revalidateLoadedMoves(): Promise<void> {
+    const revision = ++ruleValidationRevision;
+    const draft = startDraft;
+    const { baseSfen, moves } = draft.startPosition;
+    const { ruleSet } = settingsPanel.readAnalysisConfig();
+    ruleValidationError = undefined;
+    ruleValidationPending = moves.length > 0;
+    if (!ruleValidationPending) {
+      if (analysisActive) syncAnalysis();
+      return;
+    }
+    if (analysisActive) {
+      requireSession().controller.stopAnalysis();
+      syncAnalysis();
+    }
+
+    function isCurrent(): boolean {
+      return revision === ruleValidationRevision && !isGameKifu && startDraft === draft &&
+        settingsPanel.readAnalysisConfig().ruleSet === ruleSet;
+    }
+
+    let preview: PositionPreview;
+    try {
+      preview = await fetchPositionPreview(baseSfen, moves, ruleSet);
+    } catch (error: unknown) {
+      if (!isCurrent()) return;
+      ruleValidationPending = false;
+      ruleValidationError = error instanceof Error ? error.message : String(error);
+      if (analysisActive) syncAnalysis();
+      return;
+    }
+    if (!isCurrent()) return;
+    ruleValidationPending = false;
+    startDraft = { ...draft, boardSfen: preview.sfen, boards: preview.boards, canonicalMoves: preview.canonicalMoves };
+    startDraftRuleSet = serializeRuleSet(parseRuleSet(ruleSet));
+    const updatedKifu = createKifuFromStartPosition(startDraft.startPosition, startDraft.boards);
+    navigateTo(kifu.viewedPly === null ? updatedKifu : viewKifuPly(updatedKifu, kifu.viewedPly));
+  }
+
   function renderAll(resetScroll = false): void {
     settingsPanel.render(settings, gameSnapshot);
     header.setLanguageSwitchEnabled(gameSnapshot?.phase !== "starting" && gameSnapshot?.phase !== "playing");
     statusCard.render({ engineNames, snapshot: gameSnapshot });
     if (isViewingLivePosition(kifu)) renderSearch();
+    renderAnalysis();
     renderKifu(resetScroll);
   }
 
@@ -451,13 +648,16 @@ export function mountHumanVsAiPage(
     boardPanel.setPosition(getDisplayedBoardSfen(kifu), getDisplayedLastMove(kifu));
   }
 
-  function renderKifu(resetScroll = false): void {
+  function displayedMoves(): readonly string[] {
     const loadedMoves = startDraft.startPosition.moves;
-    const moves = isGameKifu && gameSnapshot !== undefined
+    return isGameKifu && gameSnapshot !== undefined
       ? [...loadedMoves, ...gameSnapshot.moves]
       : loadedMoves;
+  }
+
+  function renderKifu(resetScroll = false): void {
     boardPanel.render(kifu);
-    kifuPanel.render(kifu, moves, resetScroll);
+    kifuPanel.render(kifu, displayedMoves(), resetScroll);
     evalGraph.render(isGameKifu ? gameSnapshot?.evals ?? [] : [], kifu);
     syncBoardInput();
   }
@@ -496,7 +696,7 @@ function bindGameTabs(root: ParentNode, resizeGraph: () => void): GameTabs {
     next.button.setAttribute("aria-selected", "true");
     next.button.tabIndex = 0;
     next.panel.hidden = false;
-    if (next.id === "analysis") resizeGraph();
+    if (next.id === "kifu") resizeGraph();
   }
 
   function select(id: GameTabId): void {
@@ -532,6 +732,10 @@ function bindGameTabs(root: ParentNode, resizeGraph: () => void): GameTabs {
 
 const YOU = tr({ ja: "あなた", en: "You" });
 const UNKNOWN = tr({ ja: "未取得", en: "Unknown" });
+
+function checkingRulesMessage(): string {
+  return tr({ ja: "選択した規則で読み込み棋譜を確認中です。", en: "Checking the loaded moves under the selected rules." });
+}
 
 function namesForSeats(humanSeat: Seat): Readonly<Record<Seat, string>> {
   return humanSeat === "black"

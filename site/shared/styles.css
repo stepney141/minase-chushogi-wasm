@@ -188,10 +188,23 @@
   box-shadow: none;
 }
 
+.game-tabs .search-card,
 .game-tabs .eval-card {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+
+.game-tabs .kifu-list {
+  max-height: 180px;
+}
+
+.game-tabs .eval-graph {
+  height: 200px;
+}
+
+.game-tabs .analysis-pv-list {
+  max-height: 12rem;
 }
 
 .game-tabs .log-panel summary {
@@ -223,6 +236,10 @@
 }
 
 @media (max-width: 719px) {
+  .game-tabs .kifu-list {
+    max-height: 140px;
+  }
+
   .header-status {
     flex-wrap: wrap;
   }
