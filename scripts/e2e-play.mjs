@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import puppeteer, { TimeoutError } from "puppeteer-core";
@@ -586,6 +587,8 @@ async function verifyCredits(page) {
   const appLicense = byId.get("app-license");
   const minaseSource = byId.get("minase-source");
   const sharedUiSource = byId.get("shared-ui-source");
+  const cargo = readFileSync(new URL("../Cargo.toml", import.meta.url), "utf8");
+  const minaseVersion = /^minase = \{[^}\n]*\bversion = "=(\d+\.\d+\.\d+)"/m.exec(cargo)?.[1];
   const sharedUiRevision = lock.packages["node_modules/@stepney141/minase-chushogi-ui"]?.resolved?.match(/#([a-f0-9]{40})$/i)?.[1];
   const isMit = ({ title, text }, name) => title.includes(name) && title.includes("MIT") &&
     text.includes("Copyright") && text.includes("Permission is hereby granted");
@@ -594,9 +597,9 @@ async function verifyCredits(page) {
     appSource: appSource?.label === "この版のソース" && appCommit !== null,
     sharedUiSource: sharedUiRevision !== undefined && sharedUiSource?.label === "この版の共通の画面部品のソース" &&
       sharedUiSource.url === `https://github.com/stepney141/minase-chushogi-ui/tree/${sharedUiRevision}`,
-    minaseTag: minaseSource?.label === "minase 3.2.0" &&
-      minaseSource.url === "https://github.com/stepney141/minase/tree/v3.2.0",
-    minaseCrate: byId.get("minase-crate")?.url === "https://crates.io/crates/minase/3.2.0",
+    minaseTag: minaseVersion !== undefined && minaseSource?.label === `minase ${minaseVersion}` &&
+      minaseSource.url === `https://github.com/stepney141/minase/tree/v${minaseVersion}`,
+    minaseCrate: minaseVersion !== undefined && byId.get("minase-crate")?.url === `https://crates.io/crates/minase/${minaseVersion}`,
     gpl: appCommit !== null && appLicense?.label === "GPL-3.0-or-later" &&
       appLicense.url === `https://github.com/stepney141/minase-chushogi-wasm/blob/${appCommit}/LICENSE`,
     minaseCoreMit: isMit(credits.core, "minase-core"),
