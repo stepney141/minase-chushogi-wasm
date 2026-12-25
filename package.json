@@ -13,7 +13,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "check:browsers": "node scripts/check-browsers.mjs",
-    "e2e:play": "node scripts/e2e-play.mjs"
+    "e2e:play": "node scripts/e2e-play.mjs",
+    "replay:video": "node scripts/replay-video.mjs"
   },
   "dependencies": {
     "@stepney141/minase-chushogi-ui": "github:stepney141/minase-chushogi-ui#e51b546080325eb4b5cf36d700887a5d468bbc22",

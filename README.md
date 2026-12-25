@@ -130,6 +130,33 @@ xvfb-run -a npm run --silent e2e:play -- --browser firefox --mode background
 実際にタブを切り替えるため、画面を表示するブラウザを使い、ディスプレイのない環境では上のように `xvfb-run` で起動します。
 接続ログに終局後の `bestmove` がなければエンジン側で破棄されたと記録し、届いたときは区切りまでに着手やエラーになっていないことを確認します。
 
+## 棋譜の動画出力
+
+`npm run --silent replay:video` の末尾に USI の `position` コマンドを渡すと、その手順を1手ずつ再生した動画を GIF または MP4 で出力します。
+`position` コマンドは、空白で区切った複数の引数としても、引用符で囲んだ1つの引数としても渡せます。
+盤は対局画面と同じく、盤を描くライブラリの shogiground と駒の画像で描き、直前の着手の升に色を付けます。
+実行には、`npm run build:wasm` で作った規則照会の wasm、Linux の `google-chrome-stable`、および `ffmpeg` が必要です。
+
+```sh
+npm run --silent replay:video -- --out game.gif position startpos moves 7i7h 6d6e 7j7i
+npm run --silent replay:video -- --out falcon.mp4 --rules L0,P0,R1,E2 --orientation white --ms-per-move 500 \
+  "position sfen 11k/12/12/12/6P5/6+H5/12/12/12/12/12/K11 b - 1 moves 6e6d+ 1a2a 6f6g6f"
+```
+
+| 引数 | 指定値 |
+| --- | --- |
+| `--out` | 必須。出力先のファイル。拡張子の `.gif` または `.mp4` で形式が決まる |
+| `--rules` | 着手の合法性を判定する規則コードをコンマで区切って指定する。既定は `L0,P0,R1,E0`。コードの定義は [minase の規則書](https://github.com/stepney141/minase/blob/v3.8.0/docs/rules/chu-shogi.md)の第33条にある |
+| `--orientation` | 盤の手前に置く側。`black`（先手、既定）または `white`（後手） |
+| `--ms-per-move` | 1手を表示する時間。20〜60000 ms の整数で、既定は 800 ms |
+
+動画は開始局面の静止画から始まり、1手ごとに静止画が1枚進みます。
+各静止画は幅 684 px、高さ 744 px で、駒が滑る動きは含みません。
+MP4 は H.264 で符号化し、同じ静止画のフレームを複製して 30 fps にそろえます。
+手順に非合法な着手があるとき、規則コードが不正なとき、または `--out` の拡張子が `.gif` と `.mp4` のどちらでもないときは、動画を出力せずにエラーで終了します。
+
+描画に使う `site/replay/` のページは公開するサイトのビルドには含めず、コマンドが実行のたびに開発用のサーバーを起動して配信します。
+
 ## ライセンス
 
 本リポジトリのライセンスは GPL-3.0-or-later です。全文は [LICENSE](LICENSE) を参照してください。
